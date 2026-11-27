@@ -24,8 +24,9 @@ namespace MyConsole;
 public sealed partial class TerminalControl
 {
     // ---- layers ----
-    // The control paints in three stacked layers so animation never forces the text to be laid out again:
+    // The control paints in stacked layers so animation never forces the text to be laid out again:
     //   this control   : background color, picture/video, and effects that sit behind the text
+    //   _animation     : a composited backdrop that can advance independently of terminal output
     //   _text          : cell colors, text, images, cursor, scrollbar and overlays (repaints only when content changes)
     //   _above         : effects that sit above the text
     // The text is turned into a PreparedFrame once per content change and shared by all three.
@@ -53,6 +54,7 @@ public sealed partial class TerminalControl
 
     private sealed record PreparedFrame(List<StyledRun> Runs, List<(Rect Rect, Color Color)> Fills, int Version, Size Size);
 
+    private readonly AnimatedBackdrop _animation = new();
     private readonly DrawLayer _text;
     private readonly DrawLayer _above;
     private PreparedFrame? _prepared;
@@ -121,9 +123,13 @@ public sealed partial class TerminalControl
         var bounds = new Rect(Bounds.Size);
         ctx.FillRectangle(BrushFor(_defaultBg), bounds);       // also what makes the whole control hit-testable
         _layer.Draw(ctx, bounds);                               // picture / video sits between the background color and the text
-        if (_effects.Count == 0 || EnsureFrame() is not { } prepared) return;
-        var frame = MakeFrame(prepared);
-        foreach (var fx in _effects) if (fx.Stage == RenderStage.BehindText) fx.Draw(ctx, frame);
+        RenderFrame? frame = null;
+        foreach (var fx in _effects)
+        {
+            if (fx.Stage != RenderStage.BehindText || fx == _animation.ComposedEffect) continue;
+            frame ??= FrameForEffects(_backUsesText);
+            if (frame is not null) fx.Draw(ctx, frame);
+        }
     }
 
     private void RenderAbove(DrawingContext ctx)
@@ -134,16 +140,22 @@ public sealed partial class TerminalControl
 
     private void DrawAbove(DrawingContext ctx)
     {
-        if (EnsureFrame() is not { } prepared) return;
-        var frame = MakeFrame(prepared);
+        if (FrameForEffects(_aboveUsesText) is not { } frame) return;
         foreach (var fx in _effects) if (fx.Stage == RenderStage.AboveText) fx.Draw(ctx, frame);
     }
 
-    private RenderFrame MakeFrame(PreparedFrame prepared) => new()
+    private RenderFrame? FrameForEffects(bool readsText)
+    {
+        if (_session is null && _preview is null) return null;
+        return MakeFrame(readsText ? EnsureFrame() : null);
+    }
+
+    private RenderFrame MakeFrame(PreparedFrame? prepared) => new()
     {
         Bounds = new Rect(Bounds.Size), CellW = _cellW, CellH = _cellH,
         Background = _defaultBg, Foreground = _defaultFg, CursorColor = _cursorColor, HasMedia = _layer.HasMedia,
-        Runs = prepared.Runs, Version = prepared.Version, DrawRun = DrawRun, Time = _clock.Elapsed.TotalSeconds,
+        Runs = prepared is null ? [] : prepared.Runs,
+        Version = prepared?.Version ?? 0, DrawRun = DrawRun, Time = _clock.Elapsed.TotalSeconds,
     };
 
     /// <summary>The text layer: cell colors, text, then everything that belongs to the terminal itself.</summary>

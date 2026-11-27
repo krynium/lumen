@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using MyConsole;
 using MyConsole.Profiles;
 using MyConsole.Rendering;
@@ -103,6 +104,49 @@ public class TerminalRenderingTests
                 Assert.False(edited.SequenceEqual(CheckWarmFrame()));
             }
             finally { panes.CloseAll(); window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Rain_animates_behind_a_static_terminal_and_stops_when_hidden_or_removed()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        await ui.Dispatch(() =>
+        {
+            var plain = new Profile("preview", "sh", [], Effect: "none");
+            var pane = TerminalControl.CreatePreview(plain);
+            var window = new Window { Width = 640, Height = 280, Content = pane };
+            byte[] Capture()
+            {
+                using var frame = window.CaptureRenderedFrame()!;
+                return Png(frame);
+            }
+            try
+            {
+                window.Show();
+                var text = Capture();
+                pane.ApplyProfile(plain with { Effect = "rain" });
+                var animation = Assert.Single(pane.GetVisualDescendants().OfType<AnimatedBackdrop>());
+                Assert.IsType<RainEffect>(animation.ComposedEffect);
+                var rain = Capture();
+                Assert.False(text.SequenceEqual(rain));
+                Assert.True(SpinWait.SpinUntil(() => !rain.SequenceEqual(Capture()), TimeSpan.FromSeconds(2)));
+                pane.SetShown(false);
+                var paused = Capture();
+                Thread.Sleep(100);
+                Assert.Equal(paused, Capture());
+                pane.SetShown(true);
+                Assert.True(SpinWait.SpinUntil(() => !paused.SequenceEqual(Capture()), TimeSpan.FromSeconds(2)));
+                window.Content = null;
+                Assert.Null(animation.ComposedEffect);
+                window.Content = pane;
+                Capture();
+                Assert.IsType<RainEffect>(animation.ComposedEffect);
+                pane.ApplyProfile(plain);
+                Assert.Null(animation.ComposedEffect);
+                Assert.Equal(text, Capture());
+            }
+            finally { window.Close(); }
         }, CancellationToken.None);
     }
 

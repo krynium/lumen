@@ -167,6 +167,7 @@ public sealed partial class TerminalControl : Control
         };
         _text = new DrawLayer(RenderText);
         _above = new DrawLayer(RenderAbove);
+        VisualChildren.Add(_animation);
         VisualChildren.Add(_text);
         VisualChildren.Add(_above);
         _effectTimer.Tick += (_, _) =>
@@ -234,10 +235,14 @@ public sealed partial class TerminalControl : Control
     /// <summary>Animated effects repaint on a timer, but only while this terminal is actually on screen.</summary>
     private void UpdateEffectTimer()
     {
-        var interval = _effects.Select(RenderEffects.Interval).Where(i => i is not null).Select(i => i!.Value).DefaultIfEmpty(TimeSpan.Zero).Min();
+        var inactive = VisualRoot is Window { IsActive: false };
+        var backdrop = _effects.OfType<ICompositorBackdrop>().FirstOrDefault();
+        _animation.Configure(backdrop, _defaultFg, _shown && !IsClosed, inactive);
+        var interval = _effects.Where(effect => effect != _animation.ComposedEffect)
+            .Select(RenderEffects.Interval).OfType<TimeSpan>().DefaultIfEmpty(TimeSpan.Zero).Min();
         _effectTimer.Stop();
         if (interval == TimeSpan.Zero || !_shown || VisualRoot is null) return;
-        _effectTimer.Interval = VisualRoot is Window { IsActive: false } ? interval * 3 : interval;   // a window you are not looking at animates slowly
+        _effectTimer.Interval = inactive ? interval * 3 : interval;   // a window you are not looking at animates slowly
         _effectTimer.Start();
     }
 
@@ -319,6 +324,7 @@ public sealed partial class TerminalControl : Control
         _blinkTimer.Stop();
         _effectTimer.Stop();
         _syncRepaintTimer?.Stop();
+        _animation.Configure(null, _defaultFg, false, false);
         _rowCache = [];
         _textCache.Clear();
         _layer.Dispose();
@@ -327,7 +333,7 @@ public sealed partial class TerminalControl : Control
     protected override Size ArrangeOverride(Size finalSize)
     {
         var size = base.ArrangeOverride(finalSize);
-        foreach (var layer in new[] { _text, _above }) { layer.Measure(finalSize); layer.Arrange(new Rect(finalSize)); }
+        foreach (var layer in new Control[] { _animation, _text, _above }) { layer.Measure(finalSize); layer.Arrange(new Rect(finalSize)); }
         _frameDirty = true;
         if (_preview is not null) return size;
         // Count whole device pixels so an exactly fitting row survives fractional display scales.

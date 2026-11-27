@@ -1,7 +1,10 @@
 using System;
-using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Platform;
+using Avalonia.Rendering.SceneGraph;
+using Avalonia.Skia;
 
 namespace MyConsole.Rendering;
 
@@ -13,7 +16,7 @@ namespace MyConsole.Rendering;
 /// Every drop is a pure function of its index and <see cref="RenderFrame.Time"/>, so no state is kept.
 /// <c>Strength</c> sets how heavy the rain is.
 /// </summary>
-public sealed class RainEffect(double strength) : IRenderEffect, IAnimatedEffect
+public sealed partial class RainEffect(double strength) : ICompositorBackdrop
 {
     public RenderStage Stage => RenderStage.BehindText;      // behind the text, so output stays readable
     public TimeSpan FrameInterval => TimeSpan.FromMilliseconds(25);
@@ -31,25 +34,79 @@ public sealed class RainEffect(double strength) : IRenderEffect, IAnimatedEffect
 
     private const double SplashSeconds = 0.38;
 
-    private readonly Dictionary<(int Layer, int Part), Pen> _pens = [];
-    private Color _penTint;
-    private LinearGradientBrush? _mist;
-    private (Color, double) _mistKey;
-
-    public void Draw(DrawingContext ctx, RenderFrame frame)
+    private sealed class Palette
     {
-        var w = frame.Bounds.Width;
-        var h = frame.Bounds.Height;
-        if (w <= 0 || h <= 0 || Strength <= 0) return;
+        internal readonly Color Tint;
+        internal readonly ImmutablePen[,] Streaks = new ImmutablePen[Layers.Length, 3];
+        internal readonly ImmutableSolidColorBrush[] Spray = new ImmutableSolidColorBrush[256];
+        internal readonly ImmutablePen[] Ripples = new ImmutablePen[256];
+        internal readonly ImmutableLinearGradientBrush Mist;
 
-        var tint = Mix(Color.FromRgb(0xB4, 0xD2, 0xF0), frame.Foreground, 0.2);
-        var heavy = 0.25 + 1.25 * Strength;
+        public Palette(Color tint, double gain)
+        {
+            Tint = tint;
+            for (int i = 0; i < Spray.Length; i++)
+            {
+                Spray[i] = new ImmutableSolidColorBrush(Color.FromArgb((byte)i, tint.R, tint.G, tint.B));
+                Ripples[i] = new ImmutablePen(Spray[i], 0.9);
+            }
+            for (int li = 0; li < Layers.Length; li++)
+            {
+                var layer = Layers[li];
+                for (int part = 0; part < 3; part++)
+                {
+                    var alpha = (byte)(255 * layer.Alpha * gain * (part == 0 ? 1 : part == 1 ? 0.55 : 0.22));
+                    Streaks[li, part] = new ImmutablePen(Spray[alpha], layer.Width, lineCap: PenLineCap.Round);
+                }
+            }
+            Mist = new ImmutableLinearGradientBrush(new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(Spray[0].Color, 0), new GradientStop(Spray[0x1E].Color, 1) }
+            });
+        }
+    }
+
+    private Action<ImmediateDrawingContext, Rect, double>? _painter;
+    private Color _foreground;
+
+    public Action<ImmediateDrawingContext, Rect, double> CreatePainter(Color foreground)
+    {
+        if (_painter is not null && _foreground == foreground) return _painter;
+        _foreground = foreground;
+        var tint = Mix(Color.FromRgb(0xB4, 0xD2, 0xF0), foreground, 0.2);
         var gain = Math.Min(1, 0.45 + Strength);
-        var wind = 0.20 + 0.05 * Math.Sin(frame.Time * 0.6) + 0.02 * Math.Sin(frame.Time * 2.3);
-        if (tint != _penTint) { _pens.Clear(); _penTint = tint; }
+        var heavy = 0.25 + 1.25 * Strength;
+        var palette = new Palette(tint, gain);
+        return _painter = (ctx, bounds, time) =>
+        {
+            if (bounds.Width <= 0 || bounds.Height <= 0 || Strength <= 0) return;
+            var height = bounds.Height * 0.22;
+            ctx.DrawRectangle(palette.Mist, null, new Rect(0, bounds.Height - height, bounds.Width, height));
+            DrawParticles(ctx, bounds, time, heavy, gain, palette);
+        };
+    }
 
-        DrawMist(ctx, w, h, tint);
+    public void Draw(DrawingContext ctx, RenderFrame frame) =>
+        ctx.Custom(new RainFrame(frame.Bounds, frame.Time, CreatePainter(frame.Foreground)));
 
+    private sealed class RainFrame(Rect bounds, double time, Action<ImmediateDrawingContext, Rect, double> paint) : ICustomDrawOperation
+    {
+        public Rect Bounds => bounds;
+        public bool HitTest(Point point) => false;
+        public bool Equals(ICustomDrawOperation? other) => false;
+        public void Dispose() { }
+        public void Render(ImmediateDrawingContext ctx) => paint(ctx, bounds, time);
+    }
+
+    private static void DrawParticles(ImmediateDrawingContext ctx, Rect bounds, double time, double heavy, double gain, Palette palette)
+    {
+        var w = bounds.Width;
+        var h = bounds.Height;
+        var wind = 0.20 + 0.05 * Math.Sin(time * 0.6) + 0.02 * Math.Sin(time * 2.3);
+        using var lease = ctx.TryGetFeature<ISkiaSharpApiLeaseFeature>()?.Lease();
+        var sprites = lease is null ? null : new SpriteBatch(lease.SkCanvas, palette.Tint);
         for (var li = 0; li < Layers.Length; li++)
         {
             var layer = Layers[li];
@@ -63,57 +120,48 @@ public sealed class RainEffect(double strength) : IRenderEffect, IAnimatedEffect
                 var ground = h - 4 - band * Unit(id, 3, 0) - 2 * layer.Depth;
                 var fall = (ground + length) / speed;                  // seconds from above the top edge to landing
                 var period = fall + SplashSeconds;
-                var life = frame.Time + Unit(id, 4, 0) * period;
+                var life = time + Unit(id, 4, 0) * period;
                 var cycle = (long)Math.Floor(life / period);
                 var t = life - cycle * period;                         // seconds into this drop's cycle
-                var xLand = Unit(id, 5, cycle) * (w + h * wind) ;
+                var xLand = Unit(id, 5, cycle) * (w + h * wind);
 
                 if (t < fall)
                 {
                     var y = -length + t * speed;                       // head of the streak
                     var head = new Point(xLand - wind * (ground - y), y);
-                    DrawStreak(ctx, li, layer, head, length, wind, gain);
+                    if (sprites is null) DrawStreak(ctx, palette, li, head, length, wind);
+                    else sprites.Streak(li, head, length, wind, (byte)(255 * layer.Alpha * gain));
                 }
                 else if (li > 0)
                 {
-                    Splash(ctx, tint, layer, id, cycle, xLand, ground, (t - fall) / SplashSeconds, gain);
+                    Splash(ctx, sprites, palette, layer, id, cycle, xLand, ground, (t - fall) / SplashSeconds, gain);
                 }
             }
         }
+        sprites?.Flush();
     }
 
-    /// <summary>A streak in three segments that brighten toward the head, which fakes a motion-blur gradient cheaply.</summary>
-    private void DrawStreak(DrawingContext ctx, int li, Layer layer, Point head, double length, double wind, double gain)
+    private static void DrawStreak(ImmediateDrawingContext ctx, Palette palette, int li, Point head, double length, double wind)
     {
         var step = new Vector(-wind * length / 3, -length / 3);
-        var a = head;
-        for (var part = 0; part < 3; part++)
+        for (int part = 0; part < 3; part++)
         {
-            var b = a + step;
-            ctx.DrawLine(PenFor(li, part, layer, gain), b, a);
-            a = b;
+            ctx.DrawLine(palette.Streaks[li, part], head + step, head);
+            head += step;
         }
     }
 
-    private Pen PenFor(int li, int part, Layer layer, double gain)
-    {
-        // part 0 = head ... 2 = tail
-        if (_pens.TryGetValue((li, part), out var pen)) return pen;
-        var a = layer.Alpha * gain * (part == 0 ? 1.0 : part == 1 ? 0.55 : 0.22);
-        var color = Color.FromArgb((byte)Math.Clamp(a * 255, 0, 255), _penTint.R, _penTint.G, _penTint.B);
-        return _pens[(li, part)] = new Pen(new SolidColorBrush(color), layer.Width, lineCap: PenLineCap.Round);
-    }
-
     /// <summary>A flat ripple plus, for mid and near drops, a few droplets thrown up in arcs.</summary>
-    private static void Splash(DrawingContext ctx, Color tint, Layer layer, int id, long cycle, double x, double y, double s, double gain)
+    private static void Splash(ImmediateDrawingContext ctx, SpriteBatch? sprites, Palette palette, Layer layer, int id, long cycle, double x, double y, double s, double gain)
     {
         var fade = 1 - s;
-        var ripple = new Pen(new SolidColorBrush(Color.FromArgb((byte)(255 * 0.55 * fade * gain * (0.5 + 0.5 * layer.Depth)), tint.R, tint.G, tint.B)), 0.9);
+        var ripple = (byte)(255 * 0.55 * fade * gain * (0.5 + 0.5 * layer.Depth));
         var rx = 1.5 + (5 + 9 * layer.Depth) * Math.Sqrt(s);
-        ctx.DrawEllipse(null, ripple, new Point(x, y), rx, rx * 0.30);
+        if (sprites is null) ctx.DrawEllipse(null, palette.Ripples[ripple], new Point(x, y), rx, rx * 0.30);
+        else sprites.Ripple(x, y, rx, ripple);
 
         var drops = layer.Depth > 0.9 ? 5 : 3;
-        var spray = new SolidColorBrush(Color.FromArgb((byte)(255 * 0.7 * fade * gain), tint.R, tint.G, tint.B));
+        var spray = (byte)(255 * 0.7 * fade * gain);
         for (var k = 0; k < drops; k++)
         {
             var vx = (Unit(id, 10 + k, cycle) - 0.5) * (30 + 30 * layer.Depth);      // px/s sideways
@@ -121,29 +169,11 @@ public sealed class RainEffect(double strength) : IRenderEffect, IAnimatedEffect
             var sec = s * SplashSeconds;
             var py = y - (vy * 4 * sec - 80 * sec * sec * 4);                         // up, then gravity pulls it back
             if (py > y) continue;
-            ctx.DrawEllipse(spray, null, new Point(x + vx * sec * 3, py), 0.7 + 0.4 * layer.Depth, 0.7 + 0.4 * layer.Depth);
+            var px = x + vx * sec * 3;
+            var radius = 0.7 + 0.4 * layer.Depth;
+            if (sprites is null) ctx.DrawEllipse(palette.Spray[spray], null, new Point(px, py), radius, radius);
+            else sprites.Droplet(px, py, radius, spray);
         }
-    }
-
-    /// <summary>Faint mist hanging along the bottom, where the rain hits.</summary>
-    private void DrawMist(DrawingContext ctx, double w, double h, Color tint)
-    {
-        var height = h * 0.22;
-        if (_mist is null || _mistKey != (tint, height))
-        {
-            _mist = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(0, tint.R, tint.G, tint.B), 0),
-                    new GradientStop(Color.FromArgb(0x1E, tint.R, tint.G, tint.B), 1),
-                },
-            };
-            _mistKey = (tint, height);
-        }
-        ctx.FillRectangle(_mist, new Rect(0, h - height, w, height));
     }
 
     /// <summary>Deterministic pseudo-random number in [0,1) for a drop, a purpose and a cycle.</summary>
