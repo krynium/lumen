@@ -10,15 +10,17 @@ public sealed unsafe class UnixPty : IPty
     private readonly int _masterFd;
     private readonly SafeFileHandle _master;
     private readonly int _pid;
+    private readonly int _slaveFd;
     private readonly FdStream _stream;
     private readonly TaskCompletionSource<int> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _disposed;
 
-    private UnixPty(int masterFd, int pid)
+    private UnixPty(int masterFd, int slaveFd, int pid)
     {
         _masterFd = masterFd;
         _master = new SafeFileHandle(masterFd, ownsHandle: true);
         _pid = pid;
+        _slaveFd = slaveFd;
         _stream = new FdStream(_master);
         new Thread(WatchChild) { IsBackground = true, Name = "pty-waitpid" }.Start();
     }
@@ -51,9 +53,8 @@ public sealed unsafe class UnixPty : IPty
                 slavePath = Marshal.PtrToStringUTF8(p)!;
             }
 
-            // macOS rejects TIOCSWINSZ on the master until the slave has been opened by someone, so hold it
-            // open ourselves while we set the size and spawn. Closing our copy afterwards is what lets the
-            // master see EOF once the child exits.
+            // Hold a slave reference from before setting the initial size until final output drains.
+            // Otherwise a short-lived child's last close can discard output before the first master read.
             var slave = Native.open(slavePath, Native.O_RDWR | Native.O_NOCTTY);
             if (slave < 0) throw new PtyException("open slave failed", Marshal.GetLastPInvokeError());
             try
@@ -61,11 +62,12 @@ public sealed unsafe class UnixPty : IPty
                 if (Native.SetWinSize(master, o.Cols, o.Rows) != 0)
                     throw new PtyException("TIOCSWINSZ failed", Marshal.GetLastPInvokeError());
                 var pid = Spawn(o, slavePath);
-                return new UnixPty(master, pid);
+                return new UnixPty(master, slave, pid);
             }
-            finally
+            catch
             {
                 Native.close(slave);
+                throw;
             }
         }
         catch
@@ -150,13 +152,21 @@ public sealed unsafe class UnixPty : IPty
 
     private void WatchChild()
     {
-        int status;
-        while (Native.waitpid(_pid, out status, 0) < 0)
+        try
         {
-            if (Marshal.GetLastPInvokeError() != Native.EINTR) { _exit.TrySetResult(-1); return; }
+            int status;
+            while (Native.waitpid(_pid, out status, 0) < 0)
+            {
+                if (Marshal.GetLastPInvokeError() == Native.EINTR) continue;
+                _exit.TrySetResult(-1);
+                return;
+            }
+            var sig = status & 0x7f;
+            _exit.TrySetResult(sig == 0 ? (status >> 8) & 0xff : 128 + sig);
+            // ExitCode is independent of reading. The reader gets EOF after all queued bytes.
+            while (Native.tcdrain(_slaveFd) < 0 && Marshal.GetLastPInvokeError() == Native.EINTR) { }
         }
-        var sig = status & 0x7f;
-        _exit.TrySetResult(sig == 0 ? (status >> 8) & 0xff : 128 + sig);
+        finally { Native.close(_slaveFd); }
     }
 
     public void Dispose()

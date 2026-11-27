@@ -35,6 +35,15 @@ public class PtyTests
     }
 
     [Fact]
+    public void Short_lived_child_preserves_output_for_a_late_reader()
+    {
+        using var pty = Shell("printf final-output", "[Console]::Write('final-output')");
+        // The child can finish before the app schedules its reader.
+        if (!Windows) Assert.True(pty.ExitCode.Wait(5000));
+        Assert.Contains("final-output", ReadAll(pty));
+    }
+
+    [Fact]
     public void Reports_exit_code()
     {
         using var pty = Shell("exit 7", "exit 7");

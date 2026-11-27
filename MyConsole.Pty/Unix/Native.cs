@@ -32,6 +32,7 @@ internal static unsafe class Native
     [DllImport(Libc, SetLastError = true)] public static extern int grantpt(int fd);
     [DllImport(Libc, SetLastError = true)] public static extern int unlockpt(int fd);
     [DllImport(Libc)] public static extern IntPtr ptsname(int fd);
+    [DllImport(Libc, SetLastError = true)] public static extern int tcdrain(int fd);
     [DllImport(Libc, SetLastError = true)] public static extern int close(int fd);
     // open is variadic only in its optional mode argument, which we never pass (no O_CREAT), so this is safe.
     [DllImport(Libc, SetLastError = true)] public static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
