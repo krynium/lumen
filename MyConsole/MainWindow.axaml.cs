@@ -901,8 +901,7 @@ public partial class MainWindow : Window
     {
         if (!_settings.ConfirmMultilinePaste) return true;
         var lines = text.Split('\n');
-        var preview = string.Join("\n", lines.Take(8).Select(l => l.Length > 90 ? l[..90] + "…" : l));
-        if (lines.Length > 8) preview += $"\n… and {lines.Length - 8} more lines";
+        var preview = text.Replace("\r\n", "\n");
 
         var dialog = new Window
         {
@@ -922,7 +921,10 @@ public partial class MainWindow : Window
                 new Border
                 {
                     Background = new SolidColorBrush(Color.Parse("#1E1E1E")), Padding = new Thickness(10), CornerRadius = new CornerRadius(8),
-                    Child = new TextBlock { Text = preview, FontFamily = new FontFamily("Menlo, Consolas, monospace"), FontSize = 12, Foreground = new SolidColorBrush(Color.Parse("#D4D4D4")) },
+                    Child = new ScrollViewer { MaxHeight = 220, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                        Content = new SelectableTextBlock { Text = preview, TextWrapping = TextWrapping.Wrap,
+                            FontFamily = new FontFamily("Cascadia Mono, Menlo, Consolas, monospace"), FontSize = 12,
+                            Foreground = new SolidColorBrush(Color.Parse("#D4D4D4")) } },
                 },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, paste } },
             },
