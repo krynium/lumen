@@ -1,0 +1,1249 @@
+using Avalonia.Input.Platform;
+using System.Threading.Tasks;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using Path = System.IO.Path;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
+using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using MyConsole.Profiles;
+using MyConsole.Rendering;
+
+namespace MyConsole;
+
+public partial class MainWindow : Window
+{
+    private static readonly IBrush HoverTabBrush = new SolidColorBrush(Color.Parse("#2A2A2A"));
+    private static readonly IBrush ActiveTextBrush = new SolidColorBrush(Color.Parse("#F0F0F0"));
+    private static readonly IBrush InactiveTextBrush = new SolidColorBrush(Color.Parse("#9A9A9A"));
+
+    private const double TabMinWidth = 70, TabMaxWidth = 220;
+
+    private sealed class TabItem
+    {
+        public Profile? Profile { get; set; }                    // null for the settings tab
+        public required Color Accent { get; set; }
+        public required Control Content { get; init; }
+        public PaneContainer? Panes { get; init; }               // null for the settings tab
+        public TerminalControl? Terminal => Panes?.Active;
+        // what the tab has been doing, for the busy / needs-attention indicators
+        public DateTime LastOutput { get; set; }
+        public DateTime? BusySince { get; set; }
+        public DateTime LastAlert { get; set; }
+        public DateTime AttentionSince { get; set; }
+        public string? Attention { get; set; }                   // why the tab wants you, or null
+        public bool Unread { get; set; }
+        public SettingsView? Settings { get; init; }
+        public required Ellipse Dot { get; init; }
+        public required Border Header { get; init; }
+        public required TextBlock Label { get; init; }
+        public required Button Close { get; init; }
+        public string Title { get; set; } = "";
+    }
+
+    private readonly ProfileStore _store;
+    private readonly List<TabItem> _tabs = [];
+    private readonly List<string> _recent = [];                 // profile names, most recently opened first
+    private readonly Stack<Profile> _closedTabs = new();
+    private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(7) };
+    private TabItem? _active;
+    private readonly AppSettings _settings;
+    private readonly DispatcherTimer _activityTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private bool _pulse;
+    private static readonly Regex NeedsAnswer = new(
+        @"\(y/n\)|\[y/n\]|\[yes/no\]|\(yes/no\)|do you want to|would you like to|allow (this|once|always)|proceed\?|continue\?|press enter|❯\s*1\.\s*yes|^\s*1\.\s*yes\b|approve",
+        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
+    private NativeMenuItem? _reopenItem, _nextTabItem, _prevTabItem;
+    private NativeMenu? _profilesMenu;
+    private readonly CommandPalette _palette = new();
+    private string SnippetsFile => Library.SnippetsPath(_store.FilePath);
+    private string WorkspacesFile => Library.WorkspacesPath(_store.FilePath);
+
+    private ProfileSet Profiles => _store.Current;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        _store = new ProfileStore(ProfileStore.DefaultPath, () => ShellDetector.Detect(ShellEnvironment.Current()));
+        _settings = AppSettings.Load(_store.FilePath);
+        _activityTimer.Tick += (_, _) => ActivityTick();
+        _activityTimer.Start();
+        Activated += (_, _) => { if (_active is not null) ClearAttention(_active); RefreshTabChrome(); };
+        _store.Changed += () => Dispatcher.UIThread.Post(OnProfilesChanged);
+        Closed += (_, _) => _store.Dispose();
+
+        // Leave room for the macOS traffic-light buttons that sit over the title bar.
+        TabBarContent.Margin = new Thickness(OperatingSystem.IsMacOS() ? 78 : 8, 0, 0, 0);
+        ProfilesButton.SetValue(ToolTip.TipProperty, $"Choose a profile ({ShortcutName("O", secondary: false)})");
+        NewTabButton.SetValue(ToolTip.TipProperty, $"New tab ({ShortcutName("T", secondary: false)})");
+
+        RestoreWindowState();
+        Closing += (_, _) => { SaveWindowState(); SaveSession(); };
+        SetUpFindBar();
+
+        NewTabButton.Click += (_, _) => NewTab();
+        SettingsButton.Click += (_, _) => OpenSettings();
+        ProfilesButton.Click += (_, _) => OpenLauncher();
+        TabBar.PointerPressed += OnTabBarPointerPressed;
+        TabBar.SizeChanged += (_, _) => UpdateTabWidths();
+        AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
+
+        SetUpLauncher();
+        Root.Children.Add(_palette);
+        _palette.Closed += () => _active?.Terminal?.Focus();
+        TerminalControl.ConfirmMultilinePaste = ConfirmPasteAsync;
+        TerminalControl.Padding = _settings.TerminalPadding;
+        Library.SeedSnippets(SnippetsFile);
+        _noticeTimer.Tick += (_, _) => { _noticeTimer.Stop(); Notice.IsVisible = false; };
+
+        if (OperatingSystem.IsMacOS()) BuildNativeMenus();
+
+        if (!RestoreSession()) NewTab();
+        if (_store.Messages.Count > 0)
+            Dispatcher.UIThread.Post(() => ShowNotice(string.Join("\n", _store.Messages), error: true));
+    }
+
+    // ---- tabs ----
+
+    private TabItem NewTab(Profile? profile = null)
+    {
+        profile ??= Profiles.Default;
+        MarkUsed(profile);
+
+        var accent = Color.TryParse(profile.Accent, out var a) ? a : Color.Parse(Profile.DefaultAccent);
+        var panes = new PaneContainer(profile);
+        var tab = AddTab(profile.Name, accent, panes, profile, panes, null);
+        panes.PaneCreated += terminal => AttachPane(tab, panes, terminal);
+        panes.ActiveChanged += terminal =>
+        {
+            tab.Title = string.IsNullOrWhiteSpace(terminal.LastTitle) ? tab.Profile?.Name ?? "" : terminal.LastTitle;
+            tab.Label.Text = tab.Title;
+            if (tab == _active) Title = tab.Title;
+        };
+        panes.AnnounceFirstPane();
+        UpdateMenuState();
+        return tab;
+    }
+
+    /// <summary>Connects one terminal pane to its tab: title, exit, and the busy / attention tracking.</summary>
+    private void AttachPane(TabItem tab, PaneContainer panes, TerminalControl terminal)
+    {
+        terminal.TitleChanged += title =>
+        {
+            if (terminal != panes.Active) return;
+            tab.Title = string.IsNullOrWhiteSpace(title) ? tab.Profile?.Name ?? "" : title;
+            tab.Label.Text = tab.Title;
+            if (tab == _active) Title = tab.Title;
+        };
+        terminal.ShellExited += () =>
+        {
+            if (!panes.ClosePane(terminal)) CloseTab(tab);      // the last pane of a tab takes the tab with it
+            UpdateMenuState();
+        };
+        terminal.OutputReceived += () => OnOutput(tab);
+        terminal.BellRang += () => RaiseAttention(tab, "rang the bell", alert: !IsActive);
+        terminal.NotificationRequested += (title, body) =>
+            RaiseAttention(tab, body.Length > 0 ? body : title, alert: true, title: title.Length > 0 ? title : null, force: true);
+        terminal.CommandFinished += (exit, duration) =>
+        {
+            if (duration.TotalSeconds < _settings.NotifyAfterSeconds || IsTabInView(tab)) return;
+            if ((DateTime.UtcNow - tab.LastAlert).TotalSeconds < 5) return;          // the quiet-output check already told you
+            RaiseAttention(tab, exit == 0 ? "command finished" : $"command failed (exit {exit})", alert: !IsActive);
+        };
+        terminal.SetShown(tab == _active);
+    }
+
+    /// <summary>Builds a tab header, registers the tab and activates it. Used for terminals and for the settings page.</summary>
+    private TabItem AddTab(string title, Color accent, Control content, Profile? profile, PaneContainer? panes, SettingsView? settings)
+    {
+        var dot = new Ellipse
+        {
+            Width = 8, Height = 8,
+            Fill = new SolidColorBrush(accent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        var label = new TextBlock
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            FontSize = 12.5,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsHitTestVisible = false,
+        };
+        var close = new Button
+        {
+            Classes = { "chrome" },
+            Content = "×",
+            FontSize = 15,
+            Width = 22, Height = 22,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0),
+        };
+        ToolTip.SetTip(close, "Close tab");
+
+        var row = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(dot, Dock.Left);
+        DockPanel.SetDock(close, Dock.Right);
+        row.Children.Add(dot);
+        row.Children.Add(close);
+        row.Children.Add(label);
+
+        var header = new Border
+        {
+            Child = row,
+            Height = 34,
+            CornerRadius = new CornerRadius(8, 8, 0, 0),
+            BorderThickness = new Thickness(0, 2, 0, 0),    // the accent line shows here on the active tab
+            BorderBrush = Brushes.Transparent,
+            Padding = new Thickness(12, 0, 6, 0),
+            Margin = new Thickness(0, 0, 2, 0),
+            Background = Brushes.Transparent,
+        };
+
+        var tab = new TabItem
+        {
+            Profile = profile, Accent = accent, Content = content, Panes = panes, Settings = settings, Dot = dot,
+            Header = header, Label = label, Close = close, Title = title,
+        };
+        label.Text = tab.Title;
+
+        header.PointerEntered += (_, _) => { if (tab != _active) header.Background = HoverTabBrush; };
+        header.PointerExited += (_, _) => { if (tab != _active) header.Background = Brushes.Transparent; };
+        header.PointerPressed += (_, e) =>
+        {
+            var props = e.GetCurrentPoint(header).Properties;
+            if (props.IsMiddleButtonPressed) CloseTab(tab);
+            else if (props.IsLeftButtonPressed) Activate(tab);
+            e.Handled = true;       // don't start a window drag from a tab
+        };
+        close.Click += (_, e) => { CloseTab(tab); e.Handled = true; };
+
+        header.ContextMenu = BuildTabMenu(tab);
+        DragTabs(tab);
+
+        content.IsVisible = false;
+        _tabs.Add(tab);
+        Tabs.Children.Add(header);
+        TerminalHost.Children.Add(content);
+        UpdateTabWidths();
+        Activate(tab);
+        return tab;
+    }
+
+    private void Activate(TabItem tab)
+    {
+        if (_active != tab) CloseFind();
+        _active = tab;
+        foreach (var t in _tabs)
+        {
+            t.Content.IsVisible = t == tab;
+            if (t.Panes is not null) foreach (var term in t.Panes.Terminals) term.SetShown(t == tab);
+        }
+        ClearAttention(tab);
+        RefreshTabChrome();
+        Title = tab.Title;
+        if (SettingsDock.IsVisible && tab.Profile is { } shown) _settingsView?.SelectProfile(shown.Name);
+        if (tab.Terminal is { } terminal)
+            Dispatcher.UIThread.Post(() => terminal.Focus(), DispatcherPriority.Input);
+    }
+
+    private ContextMenu BuildTabMenu(TabItem tab)
+    {
+        var duplicate = new MenuItem { Header = "Duplicate Tab", IsEnabled = tab.Terminal is not null };
+        duplicate.Click += (_, _) =>
+        {
+            if (tab.Profile is null) return;
+            var cwd = tab.Terminal?.WorkingDirectory;
+            NewTab(cwd is null ? tab.Profile : tab.Profile with { Cwd = cwd });
+        };
+        var close = new MenuItem { Header = "Close Tab" };
+        close.Click += (_, _) => CloseTab(tab);
+        var others = new MenuItem { Header = "Close Other Tabs" };
+        others.Click += (_, _) => { foreach (var t in _tabs.Where(t => t != tab).ToList()) CloseTab(t); };
+        var right = new MenuItem { Header = "Close Tabs to the Right" };
+        right.Click += (_, _) => { foreach (var t in _tabs.Skip(_tabs.IndexOf(tab) + 1).ToList()) CloseTab(t); };
+        var menu = new ContextMenu();
+        menu.Items.Add(duplicate);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(close);
+        menu.Items.Add(others);
+        menu.Items.Add(right);
+        return menu;
+    }
+
+    /// <summary>Lets a tab be dragged sideways to reorder it.</summary>
+    private void DragTabs(TabItem tab)
+    {
+        var dragging = false;
+        double startX = 0;
+        // handledEventsToo: the header's own press handler marks the event handled.
+        tab.Header.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (!e.GetCurrentPoint(tab.Header).Properties.IsLeftButtonPressed) return;
+            if ((e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is not null) return;   // the × button
+            startX = e.GetPosition(Tabs).X;
+            dragging = false;
+            e.Pointer.Capture(tab.Header);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        tab.Header.PointerMoved += (_, e) =>
+        {
+            if (!ReferenceEquals(e.Pointer.Captured, tab.Header)) return;
+            var x = e.GetPosition(Tabs).X;
+            if (!dragging && Math.Abs(x - startX) < 8) return;
+            dragging = true;
+            var width = tab.Header.Bounds.Width + 2;
+            var target = Math.Clamp((int)(x / Math.Max(1, width)), 0, _tabs.Count - 1);
+            var from = _tabs.IndexOf(tab);
+            if (target == from) return;
+            _tabs.RemoveAt(from);
+            _tabs.Insert(target, tab);
+            Tabs.Children.Move(from, target);
+        };
+        tab.Header.PointerReleased += (_, e) =>
+        {
+            if (ReferenceEquals(e.Pointer.Captured, tab.Header)) e.Pointer.Capture(null);
+            dragging = false;
+        };
+    }
+
+    private void RefreshTabChrome()
+    {
+        foreach (var t in _tabs)
+        {
+            var on = t == _active;
+            // The active tab takes the screen's own background so it flows into the content below it.
+            var bg = t.Terminal?.DefaultBackground ?? SettingsBackground;
+            t.Header.Background = on ? new SolidColorBrush(bg) : Brushes.Transparent;
+            t.Header.BorderBrush = on ? new SolidColorBrush(t.Accent) : Brushes.Transparent;
+            var busy = IsBusy(t, DateTime.UtcNow);
+            t.Dot.Fill = new SolidColorBrush(t.Attention is not null ? Color.Parse("#FFB454") : t.Accent);
+            t.Dot.Opacity = busy && !_pulse ? 0.3 : 1;
+            t.Dot.Width = t.Dot.Height = t.Attention is not null ? 10 : 8;
+            t.Label.FontWeight = t.Attention is not null || t.Unread ? FontWeight.SemiBold : FontWeight.Normal;
+            ToolTip.SetTip(t.Header, t.Attention is not null ? $"{t.Title} — {t.Attention}" : t.Unread ? $"{t.Title} — new output" : null);
+            t.Label.Foreground = on ? ActiveTextBrush : InactiveTextBrush;
+            t.Close.Foreground = on ? ActiveTextBrush : InactiveTextBrush;
+        }
+    }
+
+    private static readonly Color SettingsBackground = Color.Parse("#1E1E1E");
+
+    // ---- settings tab ----
+
+    private SettingsView? _settingsView;
+    private bool _draggingDock;
+
+    /// <summary>Toggles the settings panel that docks beside the terminal.</summary>
+    private void OpenSettings()
+    {
+        if (SettingsDock.IsVisible) { CloseSettings(); return; }
+        if (_settingsView is null)
+        {
+            _settingsView = new SettingsView(_store, _settings);
+            _settingsView.Saved += OnSettingsSaved;
+            _settingsView.CloseRequested += CloseSettings;
+            SettingsHost.Content = _settingsView;
+            DockGrip.PointerPressed += (_, e) => { _draggingDock = true; e.Pointer.Capture(DockGrip); };
+            DockGrip.PointerReleased += (_, e) => { _draggingDock = false; e.Pointer.Capture(null); };
+            DockGrip.PointerMoved += (_, e) =>
+            {
+                if (!_draggingDock) return;
+                var x = e.GetPosition(BodyGrid).X;
+                SettingsDock.Width = Math.Clamp(BodyGrid.Bounds.Width - x, 340, Math.Max(340, BodyGrid.Bounds.Width * 0.7));
+            };
+        }
+        SettingsDock.IsVisible = true;
+        if (_active?.Profile is { } profile) _settingsView.SelectProfile(profile.Name);
+    }
+
+    private void CloseSettings()
+    {
+        if (!SettingsDock.IsVisible) return;
+        SettingsDock.IsVisible = false;
+        _active?.Terminal?.Focus();
+    }
+
+    private void OnSettingsSaved()
+    {
+        RebuildProfilesMenu();
+        if (ProfileLauncher.IsVisible) RefreshLauncher();
+        ApplyProfilesToTabs();
+    }
+
+    /// <summary>Open terminals pick up changed looks (matched by profile name); their shells keep running.</summary>
+    private void ApplyProfilesToTabs()
+    {
+        foreach (var t in _tabs)
+        {
+            if (t.Panes is null || t.Profile is null) continue;
+            var fresh = Profiles.Profiles.FirstOrDefault(p => string.Equals(p.Name, t.Profile.Name, StringComparison.OrdinalIgnoreCase));
+            if (fresh is null || fresh == t.Profile) continue;
+            t.Profile = fresh;
+            t.Accent = Color.TryParse(fresh.Accent, out var a) ? a : Color.Parse(Profile.DefaultAccent);
+            foreach (var pane in t.Panes!.Terminals) pane.ApplyProfile(fresh);
+        }
+        RefreshTabChrome();
+    }
+
+    private void CloseTab(TabItem tab)
+    {
+        var index = _tabs.IndexOf(tab);
+        if (index < 0) return;                      // already closed (e.g. exit raced with the × button)
+
+        if (tab.Profile is not null) _closedTabs.Push(tab.Profile);
+        _tabs.RemoveAt(index);
+        Tabs.Children.Remove(tab.Header);
+        TerminalHost.Children.Remove(tab.Content);  // detaching a terminal ends its shell; the settings page saves itself
+
+        if (_tabs.Count == 0) { Close(); return; }
+        UpdateTabWidths();
+        if (tab == _active) Activate(_tabs[Math.Min(index, _tabs.Count - 1)]);
+        UpdateMenuState();
+    }
+
+    private void SplitActive(bool sideBySide)
+    {
+        if (_active?.Panes is not { } panes) return;
+        var current = panes.Active;
+        var cwd = current.WorkingDirectory;
+        panes.Split(sideBySide, cwd is null ? current.Profile : current.Profile with { Cwd = cwd });
+    }
+
+    /// <summary>Cmd+W: closes the active pane, or the tab when it has only one.</summary>
+    private void CloseActive()
+    {
+        if (_active is null) return;
+        if (_active.Panes is { HasSplits: true } panes) panes.ClosePane(panes.Active);
+        else CloseTab(_active);
+    }
+
+    private void FocusPane(int dx, int dy) => _active?.Panes?.FocusNeighbor(dx, dy);
+
+    private void ReopenClosedTab()
+    {
+        if (_closedTabs.TryPop(out var profile)) NewTab(profile);
+        UpdateMenuState();
+    }
+
+    private void SwitchBy(int delta)
+    {
+        if (_active is null || _tabs.Count < 2) return;
+        var i = (_tabs.IndexOf(_active) + delta + _tabs.Count) % _tabs.Count;
+        Activate(_tabs[i]);
+    }
+
+    /// <summary>Tabs share the available width (like Windows Terminal), within a min/max.</summary>
+    private void UpdateTabWidths()
+    {
+        if (_tabs.Count == 0) return;
+        var buttons = NewTabButton.Width + NewTabButton.Margin.Left + ProfilesButton.Width + SettingsButton.Width;
+        var available = TabBar.Bounds.Width - TabBarContent.Margin.Left - buttons - 12;
+        var width = Math.Clamp(available / _tabs.Count, TabMinWidth, TabMaxWidth);
+        foreach (var t in _tabs) t.Header.Width = width - 2;
+    }
+
+    private void MarkUsed(Profile p)
+    {
+        _recent.Remove(p.Name);
+        _recent.Insert(0, p.Name);
+    }
+
+    // ---- busy / needs-attention tracking ----
+
+    private bool IsTabInView(TabItem tab) => IsActive && tab == _active;
+
+    private void OnOutput(TabItem tab)
+    {
+        var now = DateTime.UtcNow;
+        // A new burst of work starts after a quiet gap; spinners keep one burst going while an agent thinks.
+        if (tab.BusySince is null || now - tab.LastOutput > TimeSpan.FromSeconds(3)) tab.BusySince = now;
+        tab.LastOutput = now;
+        if (!IsTabInView(tab) && !tab.Unread) { tab.Unread = true; RefreshTabChrome(); }
+    }
+
+    /// <summary>Marks a tab as wanting attention and, if you are not looking at the app, tells the desktop.</summary>
+    private void RaiseAttention(TabItem tab, string reason, bool alert, string? title = null, bool force = false)
+    {
+        if (IsTabInView(tab) && !force) return;
+        var body = reason;
+        if (!force && _settings.NotificationPreview && tab.Terminal is { } t)
+        {
+            var tail = NotificationText.Tail(t.TailText(12));
+            if (tail.Length > 0) body = $"{reason}: {tail}";
+        }
+        if (!IsTabInView(tab))
+        {
+            tab.Attention = body;                       // shown when you hover the orange tab
+            tab.AttentionSince = DateTime.UtcNow;
+            RefreshTabChrome();
+        }
+        if (alert && _settings.Notifications && (!IsActive || !IsTabInView(tab)))
+        {
+            tab.LastAlert = DateTime.UtcNow;
+            Notifier.Show(title ?? tab.Title, body);
+        }
+    }
+
+    private void ClearAttention(TabItem tab)
+    {
+        tab.Attention = null;
+        tab.Unread = false;
+    }
+
+    private void ActivityTick()
+    {
+        var now = DateTime.UtcNow;
+        _pulse = !_pulse;
+        var changed = false;
+        foreach (var tab in _tabs)
+        {
+            if (tab.Panes is null) continue;
+
+            // Output has stopped after a stretch of work: it finished, or it is waiting for you.
+            if (tab.BusySince is { } since && now - tab.LastOutput >= TimeSpan.FromMilliseconds(2500))
+            {
+                var worked = tab.LastOutput - since;
+                tab.BusySince = null;
+                var waiting = NeedsAnswer.IsMatch(tab.Terminal?.TailText(8) ?? "");
+                if (waiting && worked.TotalSeconds >= 1.5)
+                    RaiseAttention(tab, "is waiting for your answer", alert: true);
+                else if (worked.TotalSeconds >= _settings.NotifyAfterSeconds)
+                    RaiseAttention(tab, "finished", alert: !IsActive);
+                changed = true;
+            }
+            // Looking at a tab for a moment is enough to dismiss its badge.
+            if (tab.Attention is not null && IsTabInView(tab) && (now - tab.AttentionSince).TotalSeconds > 1) { ClearAttention(tab); changed = true; }
+        }
+        if (changed || _tabs.Any(t => IsBusy(t, now))) RefreshTabChrome();
+    }
+
+    private static bool IsBusy(TabItem t, DateTime now) =>
+        t.BusySince is { } since && now - t.LastOutput < TimeSpan.FromMilliseconds(1200) && t.LastOutput - since >= TimeSpan.FromMilliseconds(1500);
+
+    // ---- profile launcher ----
+
+    private void SetUpLauncher()
+    {
+        LauncherList.ItemTemplate = new FuncDataTemplate<Profile>((p, _) => BuildLauncherRow(p), supportsRecycling: false);
+
+        LauncherSearch.TextChanged += (_, _) => RefreshLauncher();
+        LauncherSearch.AddHandler(KeyDownEvent, OnLauncherKey, RoutingStrategies.Tunnel);
+        LauncherBackdrop.PointerPressed += (_, _) => CloseLauncher();
+        LauncherList.PointerReleased += (_, e) =>
+        {
+            var item = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+            if (item?.DataContext is Profile p) Launch(p);
+        };
+    }
+
+    private Control BuildLauncherRow(Profile? p)
+    {
+        if (p is null) return new Panel();
+        var accent = Color.TryParse(p.Accent, out var a) ? a : Color.Parse(Profile.DefaultAccent);
+
+        var badge = new Border
+        {
+            Width = 30, Height = 30, CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(accent),
+            Child = new TextBlock
+            {
+                Text = p.Name[..1].ToUpperInvariant(),
+                FontWeight = FontWeight.Bold, FontSize = 14,
+                Foreground = new SolidColorBrush(Color.Parse("#141414")),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        text.Children.Add(new TextBlock { Text = p.Name, FontSize = 13.5, Foreground = Brushes.White });
+        text.Children.Add(new TextBlock
+        {
+            Text = p.Command, FontSize = 11, Foreground = new SolidColorBrush(Color.Parse("#8A8A8A")),
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 330,
+        });
+
+        var row = new DockPanel();
+        if (p == Profiles.Default)
+        {
+            var tag = new Border
+            {
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 2),
+                Background = new SolidColorBrush(Color.Parse("#333337")),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = "default", FontSize = 10.5, Foreground = new SolidColorBrush(Color.Parse("#B0B0B0")) },
+            };
+            DockPanel.SetDock(tag, Dock.Right);
+            row.Children.Add(tag);
+        }
+        DockPanel.SetDock(badge, Dock.Left);
+        row.Children.Add(badge);
+        row.Children.Add(text);
+        return row;
+    }
+
+    private void OpenLauncher()
+    {
+        LauncherSearch.Text = "";
+        RefreshLauncher();
+        ProfileLauncher.IsVisible = true;
+        Dispatcher.UIThread.Post(() => LauncherSearch.Focus(), DispatcherPriority.Input);
+    }
+
+    private void CloseLauncher()
+    {
+        if (!ProfileLauncher.IsVisible) return;
+        ProfileLauncher.IsVisible = false;
+        _active?.Terminal?.Focus();
+    }
+
+    private void Launch(Profile profile)
+    {
+        CloseLauncher();
+        NewTab(profile);
+    }
+
+    private void RefreshLauncher()
+    {
+        var items = FilterProfiles(LauncherSearch.Text ?? "");
+        LauncherList.ItemsSource = items;
+        LauncherList.SelectedIndex = items.Count > 0 ? 0 : -1;
+    }
+
+    private List<Profile> FilterProfiles(string query)
+    {
+        // Recently opened profiles first; otherwise the order they have in the file.
+        var ordered = Profiles.Profiles
+            .Select((p, i) => (p, rank: _recent.IndexOf(p.Name) is var r and >= 0 ? r : int.MaxValue, i))
+            .OrderBy(x => x.rank).ThenBy(x => x.i)
+            .Select(x => x.p).ToList();
+        query = query.Trim();
+        if (query.Length == 0) return ordered;
+
+        return ordered
+            .Select(p => (p, score: Math.Max(Score(query, p.Name) ?? -1, (Score(query, p.Command) ?? -1) / 2)))
+            .Where(x => x.score >= 0)
+            .OrderByDescending(x => x.score)                // stable: ties keep the recent/file order
+            .Select(x => x.p).ToList();
+    }
+
+    /// <summary>Subsequence match ("pwsh" finds PowerShell); contiguous letters and a matching start score higher.</summary>
+    private static int? Score(string query, string text)
+    {
+        int qi = 0, score = 0, last = -2;
+        for (var i = 0; i < text.Length && qi < query.Length; i++)
+        {
+            if (char.ToLowerInvariant(text[i]) != char.ToLowerInvariant(query[qi])) continue;
+            score += i == last + 1 ? 5 : 1;
+            if (i == 0) score += 3;
+            last = i;
+            qi++;
+        }
+        return qi == query.Length ? score : null;
+    }
+
+    private void OnLauncherKey(object? sender, KeyEventArgs e)
+    {
+        var count = (LauncherList.ItemsSource as List<Profile>)?.Count ?? 0;
+        switch (e.Key)
+        {
+            case Key.Down when count > 0:
+                LauncherList.SelectedIndex = (LauncherList.SelectedIndex + 1) % count;
+                LauncherList.ScrollIntoView(LauncherList.SelectedIndex);
+                break;
+            case Key.Up when count > 0:
+                LauncherList.SelectedIndex = (LauncherList.SelectedIndex - 1 + count) % count;
+                LauncherList.ScrollIntoView(LauncherList.SelectedIndex);
+                break;
+            case Key.Enter:
+                if (LauncherList.SelectedItem is Profile p) Launch(p);
+                break;
+            case Key.Escape:
+                CloseLauncher();
+                break;
+            default:
+                return;
+        }
+        e.Handled = true;
+    }
+
+    // ---- command palette, snippets, workspaces ----
+
+    private TerminalControl? ActiveTerminal => _active?.Terminal;
+
+    /// <summary>Terminal-aware actions for the Commands menu; the palette lists these too.</summary>
+    private List<(string Title, Action Run)> CommandActions() =>
+    [
+        ("Previous Prompt", () => ActiveTerminal?.JumpToPrompt(false)),
+        ("Next Prompt", () => ActiveTerminal?.JumpToPrompt(true)),
+        ("Select Last Command Output", () => ActiveTerminal?.SelectLastOutput()),
+        ("Copy Last Command as Markdown", () => _ = CopyThenNotify(ActiveTerminal?.CopyLastCommandAsMarkdownAsync(), "Copied last command as Markdown")),
+        ("Copy Selection as Markdown", () => _ = CopyThenNotify(ActiveTerminal?.CopySelectionAsMarkdownAsync(), "Copied selection as Markdown")),
+        ("Save Transcript…", SaveTranscript),
+        ("Zoom Pane (toggle)", () => _active?.Panes?.ToggleZoom()),
+        ("Toggle Broadcast Input to All Panes", ToggleBroadcast),
+        ("Save Workspace…", () => _palette.Ask("Name this workspace", SaveWorkspace)),
+        ("Save Snippet from Clipboard…", () => _palette.Ask("Name this snippet (saves what is on the clipboard)", name => _ = SaveSnippetAsync(name))),
+        ("Open Snippets File", () => RunOpen("-t", SnippetsFile)),
+        ("Open Workspaces File", () => { if (!System.IO.File.Exists(WorkspacesFile)) Library.Save(WorkspacesFile, new List<Workspace>()); RunOpen("-t", WorkspacesFile); }),
+    ];
+
+    private async Task CopyThenNotify(Task<bool>? task, string message)
+    {
+        if (task is null) return;
+        ShowNotice(await task ? message : "Nothing to copy (shell integration marks are needed for command output)", error: false);
+    }
+
+    private void SaveTranscript()
+    {
+        var dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_store.FilePath) ?? ".", "logs");
+        var path = ActiveTerminal?.SaveTranscript(dir);
+        ShowNotice(path is null ? "Nothing to save" : $"Transcript saved to {path}", error: path is null);
+    }
+
+    private void ToggleBroadcast()
+    {
+        TerminalControl.BroadcastInput = !TerminalControl.BroadcastInput;
+        ShowNotice(TerminalControl.BroadcastInput ? "Broadcast ON: typing goes to every pane" : "Broadcast off", error: TerminalControl.BroadcastInput);
+    }
+
+    private async Task SaveSnippetAsync(string name)
+    {
+        var text = await (Clipboard?.TryGetTextAsync() ?? Task.FromResult<string?>(null));
+        if (string.IsNullOrWhiteSpace(text)) { ShowNotice("The clipboard has no text to save", error: true); return; }
+        Library.Upsert(SnippetsFile, new Snippet(name, text), s => s.Name);
+        ShowNotice($"Saved snippet “{name}”", error: false);
+    }
+
+    private void SaveWorkspace(string name)
+    {
+        var tabs = _tabs.Where(t => t.Panes is not null && t.Profile is not null)
+            .Select(t => new WorkspaceTab(t.Profile!.Name, t.Terminal?.WorkingDirectory ?? t.Profile.Cwd)).ToList();
+        if (tabs.Count == 0) return;
+        Library.Upsert(WorkspacesFile, new Workspace(name, tabs), w => w.Name);
+        ShowNotice($"Saved workspace “{name}” ({tabs.Count} tabs). Add \"Command\" entries in workspaces.json to auto-start tools.", error: false);
+    }
+
+    private void OpenWorkspace(Workspace ws)
+    {
+        foreach (var wt in ws.Tabs)
+        {
+            var profile = Profiles.Profiles.FirstOrDefault(p => string.Equals(p.Name, wt.Profile, StringComparison.OrdinalIgnoreCase)) ?? Profiles.Default;
+            if (!string.IsNullOrWhiteSpace(wt.Cwd) && System.IO.Directory.Exists(wt.Cwd)) profile = profile with { Cwd = wt.Cwd };
+            var tab = NewTab(profile);
+            if (!string.IsNullOrWhiteSpace(wt.Command))
+            {
+                var command = wt.Command;
+                // send once the shell shows its first prompt; shells without integration get it after 2.5 s
+                var waited = 0;
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+                timer.Tick += (_, _) =>
+                {
+                    waited += 100;
+                    if (tab.Terminal is { } t && (t.HasPrompt || waited >= 2500)) { timer.Stop(); t.SendText(command, enter: true); }
+                    else if (tab.Terminal is null && waited >= 2500) timer.Stop();
+                };
+                timer.Start();
+            }
+        }
+    }
+
+    /// <summary>Shows or hides the draw-time overlay on every terminal and keeps it refreshing while shown.</summary>
+    private void ToggleFrameTiming()
+    {
+        FrameStats.Enabled = !FrameStats.Enabled;
+        TerminalControl.RepaintEverything();
+        if (!FrameStats.Enabled) return;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        timer.Tick += (_, _) =>
+        {
+            if (!FrameStats.Enabled) { timer.Stop(); return; }
+            TerminalControl.RepaintEverything();
+        };
+        timer.Start();
+    }
+
+    private void OpenPalette()
+    {
+        CloseLauncher();
+        var items = new List<PaletteItem>
+        {
+            new("New Tab", ShortcutName("T", false), () => NewTab()),
+            new("Split Pane Right", ShortcutName("D", false), () => SplitActive(true)),
+            new("Split Pane Down", ShortcutName("D", true), () => SplitActive(false)),
+            new("Close Pane or Tab", ShortcutName("W", false), CloseActive),
+            new("Reopen Closed Tab", ShortcutName("T", true), ReopenClosedTab),
+            new("Find…", ShortcutName("F", false), OpenFind),
+            new("Clear Screen and History", ShortcutName("K", false), () => ActiveTerminal?.ClearScreenAndHistory()),
+            new("Zoom In", ZoomName("+"), () => ActiveTerminal?.Zoom(1)),
+            new("Zoom Out", ZoomName("−"), () => ActiveTerminal?.Zoom(-1)),
+            new("Actual Size", ZoomName("0"), () => ActiveTerminal?.ResetZoom()),
+            new("Toggle Full Screen", "", ToggleFullScreen),
+            new("Settings", "", OpenSettings),
+            new("Reload Profiles", "", () => _store.ReloadNow()),
+            new("Toggle Frame Timing", "debug", ToggleFrameTiming),
+        };
+        foreach (var (title, run) in CommandActions()) items.Add(new PaletteItem(title, "command", run));
+        foreach (var p in Profiles.Profiles) items.Add(new PaletteItem($"New Tab: {p.Name}", "profile", () => NewTab(p)));
+        foreach (var s in Library.Load<Snippet>(SnippetsFile))
+        {
+            var text = s.Text;
+            items.Add(new PaletteItem($"Snippet: {s.Name}", "paste", () => ActiveTerminal?.SendText(text)));
+        }
+        foreach (var w in Library.Load<Workspace>(WorkspacesFile))
+        {
+            var ws = w;
+            items.Add(new PaletteItem($"Workspace: {w.Name}", $"{w.Tabs.Count} tabs", () => OpenWorkspace(ws)));
+        }
+        _palette.Open(items);
+    }
+
+    private async Task<bool> ConfirmPasteAsync(string text)
+    {
+        if (!_settings.ConfirmMultilinePaste) return true;
+        var lines = text.Split('\n');
+        var preview = string.Join("\n", lines.Take(8).Select(l => l.Length > 90 ? l[..90] + "…" : l));
+        if (lines.Length > 8) preview += $"\n… and {lines.Length - 8} more lines";
+
+        var dialog = new Window
+        {
+            Title = "Paste multiple lines?", Width = 560, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = new SolidColorBrush(Color.Parse("#252526")),
+        };
+        var paste = new Button { Content = "Paste", IsDefault = true, Padding = new Thickness(18, 6) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(18, 6) };
+        paste.Click += (_, _) => dialog.Close(true);
+        cancel.Click += (_, _) => dialog.Close(false);
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20), Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = $"This shell cannot tell a paste from typing, so each of the {lines.Length} lines will run as you paste it.", TextWrapping = TextWrapping.Wrap },
+                new Border
+                {
+                    Background = new SolidColorBrush(Color.Parse("#1E1E1E")), Padding = new Thickness(10), CornerRadius = new CornerRadius(8),
+                    Child = new TextBlock { Text = preview, FontFamily = new FontFamily("Menlo, Consolas, monospace"), FontSize = 12, Foreground = new SolidColorBrush(Color.Parse("#D4D4D4")) },
+                },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, paste } },
+            },
+        };
+        return await dialog.ShowDialog<bool>(this);
+    }
+
+    // ---- macOS menu bar ----
+
+    private void BuildNativeMenus()
+    {
+        // App menu (the app name): Settings and reload. Quit and Hide are supplied by macOS/Avalonia.
+        var settings = new NativeMenuItem("Settings…") { Gesture = new KeyGesture(Key.OemComma, KeyModifiers.Meta) };
+        settings.Click += (_, _) => OpenSettings();
+        var reload = new NativeMenuItem("Reload Profiles");
+        reload.Click += (_, _) => _store.ReloadNow();
+        var about = new NativeMenuItem($"About {AppInfo.Name}");
+        about.Click += (_, _) => _ = new AboutDialog().ShowDialog(this);
+        // Avalonia may already have installed its default menu ("About Avalonia"); reuse and empty it so the
+        // native exporter, which watches that instance, picks up our items instead.
+        var app = Application.Current;
+        var appMenu = app is null ? new NativeMenu() : NativeMenu.GetMenu(app) ?? new NativeMenu();
+        appMenu.Items.Clear();
+        appMenu.Items.Add(about);
+        appMenu.Items.Add(new NativeMenuItemSeparator());
+        appMenu.Items.Add(settings);
+        appMenu.Items.Add(reload);
+        appMenu.Items.Add(new NativeMenuItemSeparator());
+        if (app is not null && NativeMenu.GetMenu(app) != appMenu) NativeMenu.SetMenu(app, appMenu);
+
+        // Shell menu.
+        var newTab = new NativeMenuItem("New Tab") { Gesture = new KeyGesture(Key.T, KeyModifiers.Meta) };
+        newTab.Click += (_, _) => NewTab();
+        var closeTab = new NativeMenuItem("Close Pane or Tab") { Gesture = new KeyGesture(Key.W, KeyModifiers.Meta) };
+        closeTab.Click += (_, _) => CloseActive();
+        _reopenItem = new NativeMenuItem("Reopen Closed Tab") { Gesture = new KeyGesture(Key.T, KeyModifiers.Meta | KeyModifiers.Shift) };
+        _reopenItem.Click += (_, _) => ReopenClosedTab();
+        _nextTabItem = new NativeMenuItem("Next Tab");
+        _nextTabItem.Click += (_, _) => SwitchBy(1);
+        _prevTabItem = new NativeMenuItem("Previous Tab");
+        _prevTabItem.Click += (_, _) => SwitchBy(-1);
+
+        var splitRight = new NativeMenuItem("Split Pane Right") { Gesture = new KeyGesture(Key.D, KeyModifiers.Meta) };
+        splitRight.Click += (_, _) => SplitActive(true);
+        var splitDown = new NativeMenuItem("Split Pane Down") { Gesture = new KeyGesture(Key.D, KeyModifiers.Meta | KeyModifiers.Shift) };
+        splitDown.Click += (_, _) => SplitActive(false);
+        var zoomPane = new NativeMenuItem("Zoom Pane") { Gesture = new KeyGesture(Key.Enter, KeyModifiers.Meta | KeyModifiers.Shift) };
+        zoomPane.Click += (_, _) => _active?.Panes?.ToggleZoom();
+        NativeMenuItem Focus(string name, Key key, int dx, int dy)
+        {
+            var item = new NativeMenuItem(name) { Gesture = new KeyGesture(key, KeyModifiers.Meta | KeyModifiers.Alt) };
+            item.Click += (_, _) => FocusPane(dx, dy);
+            return item;
+        }
+
+        var shell = new NativeMenu();
+        shell.Items.Add(newTab);
+        shell.Items.Add(splitRight);
+        shell.Items.Add(splitDown);
+        shell.Items.Add(zoomPane);
+        shell.Items.Add(Focus("Focus Pane Left", Key.Left, -1, 0));
+        shell.Items.Add(Focus("Focus Pane Right", Key.Right, 1, 0));
+        shell.Items.Add(Focus("Focus Pane Up", Key.Up, 0, -1));
+        shell.Items.Add(Focus("Focus Pane Down", Key.Down, 0, 1));
+        shell.Items.Add(new NativeMenuItemSeparator());
+        shell.Items.Add(closeTab);
+        shell.Items.Add(_reopenItem);
+        shell.Items.Add(new NativeMenuItemSeparator());
+        shell.Items.Add(_nextTabItem);
+        shell.Items.Add(_prevTabItem);
+
+        _profilesMenu = new NativeMenu();
+        RebuildProfilesMenu();
+
+        var zoomIn = new NativeMenuItem("Zoom In") { Gesture = new KeyGesture(Key.OemPlus, KeyModifiers.Meta) };
+        zoomIn.Click += (_, _) => _active?.Terminal?.Zoom(1);
+        var zoomOut = new NativeMenuItem("Zoom Out") { Gesture = new KeyGesture(Key.OemMinus, KeyModifiers.Meta) };
+        zoomOut.Click += (_, _) => _active?.Terminal?.Zoom(-1);
+        var zoomReset = new NativeMenuItem("Actual Size") { Gesture = new KeyGesture(Key.D0, KeyModifiers.Meta) };
+        zoomReset.Click += (_, _) => _active?.Terminal?.ResetZoom();
+        var find = new NativeMenuItem("Find…") { Gesture = new KeyGesture(Key.F, KeyModifiers.Meta) };
+        find.Click += (_, _) => OpenFind();
+        var clear = new NativeMenuItem("Clear Screen and History") { Gesture = new KeyGesture(Key.K, KeyModifiers.Meta) };
+        clear.Click += (_, _) => _active?.Terminal?.ClearScreenAndHistory();
+        var fullScreen = new NativeMenuItem("Toggle Full Screen") { Gesture = new KeyGesture(Key.F, KeyModifiers.Meta | KeyModifiers.Control) };
+        fullScreen.Click += (_, _) => ToggleFullScreen();
+        var palette = new NativeMenuItem("Command Palette…") { Gesture = new KeyGesture(Key.P, KeyModifiers.Meta | KeyModifiers.Shift) };
+        palette.Click += (_, _) => OpenPalette();
+        var view = new NativeMenu();
+        view.Items.Add(palette);
+        view.Items.Add(new NativeMenuItemSeparator());
+        view.Items.Add(find);
+        view.Items.Add(clear);
+        view.Items.Add(new NativeMenuItemSeparator());
+        view.Items.Add(zoomIn);
+        view.Items.Add(zoomOut);
+        view.Items.Add(zoomReset);
+        view.Items.Add(new NativeMenuItemSeparator());
+        view.Items.Add(fullScreen);
+
+        var commands = new NativeMenu();
+        foreach (var (title, run) in CommandActions())
+        {
+            var item = new NativeMenuItem(title);
+            item.Click += (_, _) => run();
+            commands.Items.Add(item);
+        }
+
+        var bar = new NativeMenu();
+        bar.Items.Add(new NativeMenuItem("Shell") { Menu = shell });
+        bar.Items.Add(new NativeMenuItem("Commands") { Menu = commands });
+        bar.Items.Add(new NativeMenuItem("View") { Menu = view });
+        bar.Items.Add(new NativeMenuItem("Profiles") { Menu = _profilesMenu });
+        NativeMenu.SetMenu(this, bar);
+        UpdateMenuState();
+    }
+
+    /// <summary>Rebuilt whenever profiles.json changes, so the menu always matches the file.</summary>
+    private void RebuildProfilesMenu()
+    {
+        if (_profilesMenu is null) return;
+        _profilesMenu.Items.Clear();
+
+        var choose = new NativeMenuItem("Choose Profile…") { Gesture = new KeyGesture(Key.O, KeyModifiers.Meta) };
+        choose.Click += (_, _) => OpenLauncher();
+        _profilesMenu.Items.Add(choose);
+        _profilesMenu.Items.Add(new NativeMenuItemSeparator());
+
+        foreach (var profile in Profiles.Profiles)
+        {
+            var item = new NativeMenuItem(profile == Profiles.Default ? $"{profile.Name} (default)" : profile.Name);
+            item.Click += (_, _) => NewTab(profile);
+            _profilesMenu.Items.Add(item);
+        }
+
+        _profilesMenu.Items.Add(new NativeMenuItemSeparator());
+        var openSettings = new NativeMenuItem("Settings…");
+        openSettings.Click += (_, _) => OpenSettings();
+        _profilesMenu.Items.Add(openSettings);
+        var open = new NativeMenuItem("Open profiles.json");
+        open.Click += (_, _) => OpenProfilesFile();
+        var reveal = new NativeMenuItem("Show in Finder");
+        reveal.Click += (_, _) => RunOpen("-R", _store.FilePath);
+        _profilesMenu.Items.Add(open);
+        _profilesMenu.Items.Add(reveal);
+    }
+
+    private void UpdateMenuState()
+    {
+        if (_reopenItem is not null) _reopenItem.IsEnabled = _closedTabs.Count > 0;
+        if (_nextTabItem is not null) _nextTabItem.IsEnabled = _tabs.Count > 1;
+        if (_prevTabItem is not null) _prevTabItem.IsEnabled = _tabs.Count > 1;
+    }
+
+    private void OpenProfilesFile() => RunOpen("-t", _store.FilePath);   // -t: the default text editor
+
+    /// <summary>Opens a file in the default editor ("-t") or reveals it in the file manager ("-R"), on any OS.</summary>
+    private void RunOpen(string flag, string path)
+    {
+        try
+        {
+            ProcessStartInfo psi;
+            if (OperatingSystem.IsMacOS()) { psi = new ProcessStartInfo("open") { UseShellExecute = false }; psi.ArgumentList.Add(flag); psi.ArgumentList.Add(path); }
+            else if (OperatingSystem.IsWindows())
+            {
+                if (flag == "-R") { psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false }; psi.ArgumentList.Add("/select,"); psi.ArgumentList.Add(path); }
+                else psi = new ProcessStartInfo(path) { UseShellExecute = true };
+            }
+            else { psi = new ProcessStartInfo("xdg-open") { UseShellExecute = false }; psi.ArgumentList.Add(flag == "-R" ? System.IO.Path.GetDirectoryName(path) ?? path : path); }
+            Process.Start(psi);
+        }
+        catch (Exception e)
+        {
+            ShowNotice($"Could not open {path}: {e.Message}", error: true);
+        }
+    }
+
+    // ---- notices ----
+
+    private void OnProfilesChanged()
+    {
+        RebuildProfilesMenu();
+        if (ProfileLauncher.IsVisible) RefreshLauncher();
+        _settingsView?.Reload();
+        ApplyProfilesToTabs();
+        if (_store.Messages.Count > 0) ShowNotice(string.Join("\n", _store.Messages), error: true);
+        else ShowNotice("Profiles reloaded", error: false);
+    }
+
+    private void ShowNotice(string text, bool error)
+    {
+        NoticeText.Text = text;
+        Notice.BorderBrush = new SolidColorBrush(Color.Parse(error ? "#C74E4E" : "#4A4A4A"));
+        Notice.IsVisible = true;
+        _noticeTimer.Stop();
+        _noticeTimer.Start();
+    }
+
+    // ---- window chrome and shortcuts ----
+
+    private void OnTabBarPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        // The empty part of the tab bar drags the window, like a title bar.
+        if (!e.GetCurrentPoint(TabBar).Properties.IsLeftButtonPressed) return;
+        if (e.ClickCount == 2) ToggleMaximize();
+        else BeginMoveDrag(e);
+    }
+
+    private void ToggleMaximize()
+    {
+        if (WindowState == WindowState.FullScreen) return;
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void ToggleFullScreen() =>
+        WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
+
+    // ---- remembered window size and position ----
+
+    private sealed record SavedWindow(double Width, double Height, int X, int Y, bool Maximized);
+
+    private string WindowStatePath => Path.Combine(Path.GetDirectoryName(_store.FilePath) ?? ".", "window.json");
+
+    private string SessionFile => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_store.FilePath) ?? ".", "session.json");
+
+    /// <summary>Remembers which tabs were open (profile and folder) so the next start can bring them back.</summary>
+    private void SaveSession()
+    {
+        var tabs = _tabs.Where(t => t.Panes is not null && t.Profile is not null)
+            .Select(t => new WorkspaceTab(t.Profile!.Name, t.Terminal?.WorkingDirectory ?? t.Profile.Cwd)).ToList();
+        Library.Save(SessionFile, tabs);
+    }
+
+    private bool RestoreSession()
+    {
+        if (!_settings.RestoreSession) return false;
+        var tabs = Library.Load<WorkspaceTab>(SessionFile);
+        if (tabs.Count == 0) return false;
+        OpenWorkspace(new Workspace("last session", tabs));
+        return true;
+    }
+
+    private void SaveWindowState()
+    {
+        try
+        {
+            // While maximized or full screen, keep the last normal size instead of the screen size.
+            var previous = LoadWindowState();
+            var normal = WindowState == WindowState.Normal;
+            var state = new SavedWindow(
+                normal ? Width : previous?.Width ?? Width, normal ? Height : previous?.Height ?? Height,
+                normal ? Position.X : previous?.X ?? Position.X, normal ? Position.Y : previous?.Y ?? Position.Y,
+                WindowState == WindowState.Maximized);
+            Directory.CreateDirectory(Path.GetDirectoryName(WindowStatePath)!);
+            File.WriteAllText(WindowStatePath, JsonSerializer.Serialize(state));
+        }
+        catch (Exception) { /* remembering the window is a nicety; never block closing */ }
+    }
+
+    private SavedWindow? LoadWindowState()
+    {
+        try { return JsonSerializer.Deserialize<SavedWindow>(File.ReadAllText(WindowStatePath)); }
+        catch (Exception) { return null; }
+    }
+
+    private void RestoreWindowState()
+    {
+        if (LoadWindowState() is not { } w || w.Width < MinWidth || w.Height < MinHeight || w.Width > 10000 || w.Height > 10000) return;
+        Width = w.Width;
+        Height = w.Height;
+        // Only restore the position if it is still on a connected screen (monitors come and go).
+        var spot = new PixelPoint(w.X + 60, w.Y + 20);
+        if (Screens.All.Any(s => s.WorkingArea.Contains(spot)))
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Position = new PixelPoint(w.X, w.Y);
+        }
+        if (w.Maximized) WindowState = WindowState.Maximized;
+    }
+
+    // ---- find bar ----
+
+    private void SetUpFindBar()
+    {
+        FindBox.TextChanged += (_, _) => RunFind(forward: true, restart: true);
+        FindCase.IsCheckedChanged += (_, _) => RunFind(forward: true, restart: true);
+        FindRegex.IsCheckedChanged += (_, _) => RunFind(forward: true, restart: true);
+        FindNext.Click += (_, _) => RunFind(forward: true, restart: false);
+        FindPrev.Click += (_, _) => RunFind(forward: false, restart: false);
+        FindClose.Click += (_, _) => CloseFind();
+        FindBox.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape) { CloseFind(); e.Handled = true; }
+            else if (e.Key == Key.Enter) { RunFind(forward: !e.KeyModifiers.HasFlag(KeyModifiers.Shift), restart: false); e.Handled = true; }
+        }, RoutingStrategies.Tunnel);
+    }
+
+    private void OpenFind()
+    {
+        if (_active?.Terminal is null) return;
+        FindBar.IsVisible = true;
+        FindBox.Focus();
+        FindBox.SelectAll();
+        RunFind(forward: true, restart: true);
+    }
+
+    private void CloseFind()
+    {
+        if (!FindBar.IsVisible) return;
+        FindBar.IsVisible = false;
+        _active?.Terminal?.ClearFind();
+        _active?.Terminal?.Focus();
+    }
+
+    private void RunFind(bool forward, bool restart)
+    {
+        if (_active?.Terminal is not { } terminal) return;
+        var query = FindBox.Text ?? "";
+        var (count, current) = terminal.Find(query, forward, restart, FindCase.IsChecked == true, FindRegex.IsChecked == true);
+        FindCount.Text = query.Length == 0 ? "" : count == 0 ? "No matches" : $"{current} of {count}";
+    }
+
+    private static string ZoomName(string key) => OperatingSystem.IsMacOS() ? "⌘" + key : "Ctrl+" + key;
+
+    private static string ShortcutName(string key, bool secondary) => OperatingSystem.IsMacOS()
+        ? $"⌘{(secondary ? "⇧" : "")}{(key == "P" ? "⇧" : "")}{key}"
+        : $"Ctrl+Shift+{(secondary ? "Alt+" : "")}{key}";
+
+    private void OnShortcut(object? sender, KeyEventArgs e)
+    {
+        // Esc closes the settings panel, but only when the keyboard is inside it (terminal apps need their Esc).
+        if (e.Key == Key.Escape && SettingsDock.IsVisible
+            && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Visual focused && SettingsDock.IsVisualAncestorOf(focused))
+        {
+            CloseSettings();
+            e.Handled = true;
+            return;
+        }
+
+        var m = e.KeyModifiers;
+        var shift = m.HasFlag(KeyModifiers.Shift);
+
+        // Ctrl+Tab / Ctrl+Shift+Tab work everywhere.
+        if (e.Key == Key.Tab && m.HasFlag(KeyModifiers.Control))
+        {
+            SwitchBy(shift ? -1 : 1);
+            e.Handled = true;
+            return;
+        }
+
+        if (!OperatingSystem.IsMacOS() && m == KeyModifiers.Alt && e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        {
+            FocusPane(e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0, e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.F11) { ToggleFullScreen(); e.Handled = true; return; }
+        if (!OperatingSystem.IsMacOS() && m == KeyModifiers.Control && _active?.Terminal is { } term)
+        {
+            switch (e.Key)
+            {
+                case Key.OemPlus or Key.Add: term.Zoom(1); e.Handled = true; return;
+                case Key.OemMinus or Key.Subtract: term.Zoom(-1); e.Handled = true; return;
+                case Key.D0 or Key.NumPad0: term.ResetZoom(); e.Handled = true; return;
+            }
+        }
+        if (!OperatingSystem.IsMacOS() && m == (KeyModifiers.Control | KeyModifiers.Shift) && _active?.Terminal is { } term2)
+        {
+            if (e.Key == Key.F) { OpenFind(); e.Handled = true; return; }
+            if (e.Key == Key.K) { term2.ClearScreenAndHistory(); e.Handled = true; return; }
+        }
+
+        // Ctrl+, opens settings on Windows/Linux (Cmd+, is the menu item on macOS).
+        if (!OperatingSystem.IsMacOS() && e.Key == Key.OemComma && m == KeyModifiers.Control)
+        {
+            OpenSettings();
+            e.Handled = true;
+            return;
+        }
+
+        // macOS: Cmd+key, with Shift as the "second" variant.
+        // Windows/Linux: Ctrl+Shift+key, with Alt as the "second" variant (plain Ctrl+T/W belong to the shell).
+        var mac = OperatingSystem.IsMacOS();
+        var primary = mac ? m.HasFlag(KeyModifiers.Meta) : m.HasFlag(KeyModifiers.Control) && shift;
+        if (!primary) return;
+        var secondary = mac ? shift : m.HasFlag(KeyModifiers.Alt);
+
+        switch (e.Key)
+        {
+            // On macOS these four are menu-bar items (the menu owns the key equivalents).
+            case Key.T when !mac && secondary: ReopenClosedTab(); break;
+            case Key.T when !mac: NewTab(); break;
+            case Key.P when !mac: OpenPalette(); break;
+            case Key.O when !mac: OpenLauncher(); break;
+            case Key.W when !mac: CloseActive(); break;
+            case Key.Enter when !mac: _active?.Panes?.ToggleZoom(); break;
+            case Key.D when !mac: SplitActive(true); break;
+            case Key.E when !mac: SplitActive(false); break;
+            case Key.OemOpenBrackets when mac && shift: SwitchBy(-1); break;
+            case Key.OemCloseBrackets when mac && shift: SwitchBy(1); break;
+            case >= Key.D1 and <= Key.D9:
+                var n = e.Key - Key.D1;
+                if (secondary) { if (n < Profiles.Profiles.Count) NewTab(Profiles.Profiles[n]); }
+                else if (n < _tabs.Count) Activate(_tabs[n]);
+                break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+}

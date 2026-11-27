@@ -1,0 +1,11 @@
+<Solution>
+  <Project Path="MyConsole.App.Tests/MyConsole.App.Tests.csproj" />
+  <Project Path="MyConsole.Media/MyConsole.Media.csproj" />
+  <Project Path="MyConsole.Profiles.Tests/MyConsole.Profiles.Tests.csproj" />
+  <Project Path="MyConsole.Profiles/MyConsole.Profiles.csproj" />
+  <Project Path="MyConsole.Pty.Tests/MyConsole.Pty.Tests.csproj" />
+  <Project Path="MyConsole.Pty/MyConsole.Pty.csproj" />
+  <Project Path="MyConsole.Terminal.Tests/MyConsole.Terminal.Tests.csproj" />
+  <Project Path="MyConsole.Terminal/MyConsole.Terminal.csproj" />
+  <Project Path="MyConsole/MyConsole.csproj" />
+</Solution>

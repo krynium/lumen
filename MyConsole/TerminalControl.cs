@@ -1,0 +1,407 @@
+using Avalonia.Input.Platform;
+using MyConsole.Rendering;
+using Avalonia.VisualTree;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Media.TextFormatting;
+using Avalonia.Threading;
+using MyConsole.Profiles;
+using MyConsole.Terminal;
+
+namespace MyConsole;
+
+/// <summary>Draws a <see cref="TerminalSession"/>'s screen and turns keyboard input into bytes for the shell.</summary>
+public sealed partial class TerminalControl : Control
+{
+    private const string FallbackFonts = "FiraCode Nerd Font Mono, JetBrainsMono Nerd Font Mono, MesloLGS NF, Menlo, Consolas, DejaVu Sans Mono, monospace";
+
+    /// <summary>Inner padding around the text grid, so glyphs and the cursor don't touch the pane edges.</summary>
+    private static double PadX => Padding;
+    private static double PadY => Math.Round(Padding * 0.75);
+
+    /// <summary>Space between the text and the pane edge, in pixels (the vertical gap is three quarters of it). Set from Settings.</summary>
+    public static double Padding { get; set; } = 8;
+
+    private readonly Dictionary<(bool Bold, bool Italic), Typeface> _typefaces = new();
+    private readonly Dictionary<Color, SolidColorBrush> _brushes = new();
+    private TerminalSession? _session;
+    private Color[]? _ansi;                        // the profile's theme colors, or null for the built-in palette
+    private double _cellW = 8, _cellH = 17;
+    private int _cols = 80, _rows = 24;
+    private int _invalidatePending;
+    private Profile _profile = null!;
+    private Color _defaultFg, _defaultBg;
+    private Color? _cursorColor;
+    private FontFamily _font = new(FallbackFonts);
+    private double _fontSize = Profile.DefaultFontSize;
+    private string? _startError;
+    private readonly BackgroundLayer _layer = new();
+    private int _viewOffset, _lastSb;                       // lines scrolled back from the live screen
+    private double _wheelAcc;
+    private (int Line, int Col)? _dragAnchor, _selStart, _selEnd;   // selection, in whole-history line numbers
+    private bool _selecting;
+    private int _mouseButtonDown = -1;
+    private (int Row, int Col) _lastMouseCell = (-1, -1);
+    private static readonly Color SelectionColor = Color.FromRgb(0x2F, 0x5F, 0xA8);
+    private double _zoom;                                         // font size change from Cmd +/- (not saved)
+    private bool _cursorOn = true;
+    private readonly Avalonia.Threading.DispatcherTimer _blinkTimer = new() { Interval = TimeSpan.FromMilliseconds(530) };
+    private DateTime _bellUntil;
+    private Dictionary<int, List<(int Col, int Len)>>? _matchesByLine;
+    private List<(int Line, int Col, int Len)> _matchList = [];
+    private int _matchIndex = -1;
+    private static readonly Regex UrlPattern = new(@"https?://[^\s<>""'`]+", RegexOptions.Compiled);
+    private TerminalEmulator? _preview;      // set for settings-page previews: fixed sample text, no shell
+
+    public event Action<string>? TitleChanged;
+
+    /// <summary>The most recent title the program set (empty if none).</summary>
+    public string LastTitle => _session?.Emulator.Title ?? "";
+    public event Action? ShellExited;
+
+    /// <summary>New output arrived (coalesced, on the UI thread).</summary>
+    public event Action? OutputReceived;
+
+    /// <summary>The program rang the bell.</summary>
+    public event Action? BellRang;
+
+    /// <summary>The program asked for a desktop notification (title may be empty).</summary>
+    public event Action<string, string>? NotificationRequested;
+
+    /// <summary>Shell integration reported that a command ended: exit code and how long it ran.</summary>
+    public event Action<int, TimeSpan>? CommandFinished;
+
+    private int _outputPending;
+
+    private void OnSessionOutput()
+    {
+        RequestRepaint();
+        if (System.Threading.Interlocked.Exchange(ref _outputPending, 1) == 1) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            System.Threading.Interlocked.Exchange(ref _outputPending, 0);
+            OutputReceived?.Invoke();
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>The last few non-empty lines on screen, for spotting prompts that wait for an answer.</summary>
+    public string TailText(int lines)
+    {
+        var emu = _session?.Emulator;
+        if (emu is null) return "";
+        var found = new List<string>();
+        lock (emu.SyncRoot)
+        {
+            var buf = emu.Buffer;
+            for (var r = buf.Rows - 1; r >= 0 && found.Count < lines; r--)
+            {
+                var text = LineText(buf, buf.ScrollbackCount + r).TrimEnd();
+                if (text.Length > 0) found.Add(text);
+            }
+        }
+        found.Reverse();
+        return string.Join("\n", found);
+    }
+
+    /// <summary>True once the shell has drawn its first integrated prompt (ready to accept a command).</summary>
+    public bool HasPrompt => _session?.Emulator.Marks.Count > 0;
+
+    public bool HasShellIntegration => _session?.Emulator.HasShellIntegration ?? false;
+
+    public Profile Profile => _profile;
+
+    private bool _dimmed;
+
+    /// <summary>True for panes that are not the active one in a split tab: drawn slightly darker.</summary>
+    public bool Dimmed
+    {
+        get => _dimmed;
+        set { if (_dimmed == value) return; _dimmed = value; Repaint(); }
+    }
+
+    /// <summary>The terminal's background; the tab uses it so the active tab blends into the screen.</summary>
+    public Color DefaultBackground => _defaultBg;
+
+    public TerminalControl(Profile profile)
+    {
+        Focusable = true;
+        ClipToBounds = true;
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DropEvent, OnDrop);
+        lock (Live) { Live.RemoveAll(w => !w.TryGetTarget(out _)); Live.Add(new WeakReference<TerminalControl>(this)); }
+        _blinkTimer.Tick += (_, _) => { _cursorOn = !_cursorOn; Repaint(); };
+        _text = new DrawLayer(RenderText);
+        _above = new DrawLayer(RenderAbove);
+        VisualChildren.Add(_text);
+        VisualChildren.Add(_above);
+        _effectTimer.Tick += (_, _) =>
+        {
+            if (_backAnimated) InvalidateVisual();
+            if (_aboveAnimated) _above.InvalidateVisual();
+        };
+        _layer.Invalidated += RequestBackdrop;
+        ApplyProfile(profile);
+    }
+
+    /// <summary>A non-interactive control that shows sample output in a profile's look (used by the settings page).</summary>
+    public static TerminalControl CreatePreview(Profile profile)
+    {
+        var c = new TerminalControl(profile) { Focusable = false, IsHitTestVisible = false };
+        c._preview = new TerminalEmulator(64, 11);
+        c._preview.Feed(System.Text.Encoding.UTF8.GetBytes(PreviewText));
+        c.InvalidateMeasure();
+        return c;
+    }
+
+    private const string PreviewText =
+        "\e[1;32mmax@mac\e[0m:\e[1;34m~/projects\e[0m$ ls --color\r\n" +
+        "\e[34mdocs\e[0m  \e[34msrc\e[0m  \e[32mbuild.sh\e[0m  README.md  \e[31marchive.zip\e[0m\r\n" +
+        "\e[1;32mmax@mac\e[0m:\e[1;34m~/projects\e[0m$ echo colors\r\n" +
+        "\e[30;47m blk \e[31m red \e[32m grn \e[33m yel \e[34m blu \e[35m mag \e[36m cyn \e[0m\r\n" +
+        "\e[90m gry \e[91m red \e[92m grn \e[93m yel \e[94m blu \e[95m mag \e[96m cyn \e[0m\r\n" +
+        "\e[1mbold\e[0m \e[3mitalic\e[0m \e[4munderline\e[0m \e[7minverse\e[0m \e[9mstrike\e[0m\r\n" +
+        "Unicode: é ñ ü → ✓ ─│┌┐└┘\r\n" +
+        "\e[1;32mmax@mac\e[0m:\e[1;34m~/projects\e[0m$ ";
+
+    /// <summary>
+    /// Re-applies a profile's appearance (font, colors, background media) to this control. A running shell is
+    /// not restarted, so changes to the command itself only affect new tabs.
+    /// </summary>
+    public void ApplyProfile(Profile profile)
+    {
+        _profile = profile;
+        var theme = Themes.Find(profile.Theme);
+        _ansi = theme?.AnsiColors;
+        _defaultFg = Color.TryParse(profile.Foreground, out var fg) ? fg : theme is null ? TerminalPalette.DefaultForeground : Color.Parse(theme.Foreground);
+        _defaultBg = Color.TryParse(profile.Background, out var bg) ? bg : theme is null ? TerminalPalette.DefaultBackground : Color.Parse(theme.Background);
+        _cursorColor = Color.TryParse(profile.CursorColor, out var cc) ? cc : theme is null ? null : Color.Parse(theme.Cursor);
+        _fontSize = Math.Clamp(profile.FontSize + _zoom, Profile.MinFontSize, Profile.MaxFontSize);
+        _font = new FontFamily(string.IsNullOrWhiteSpace(profile.FontFamily) ? FallbackFonts : $"{profile.FontFamily}, {FallbackFonts}");
+        _typefaces.Clear();
+        _brushes.Clear();
+        MeasureCell();
+        _layer.Apply(profile);
+        _effects = RenderEffects.For(profile);
+        ClassifyEffects();
+        UpdateEffectTimer();
+        InvalidateMeasure();
+        InvalidateArrange();     // the grid size depends on the cell size, so recompute columns and rows
+        RepaintAll();
+    }
+
+    protected override Size MeasureOverride(Size availableSize) =>
+        _preview is null ? base.MeasureOverride(availableSize)
+                         : new Size(_preview.Buffer.Cols * _cellW + 2 * PadX, _preview.Buffer.Rows * _cellH + 2 * PadY);
+
+    /// <summary>Tells the control whether its tab is showing; a hidden tab stops its background video.</summary>
+    public void SetShown(bool shown) { _shown = shown; _layer.SetActive(shown); UpdateEffectTimer(); }
+
+    /// <summary>Animated effects repaint on a timer, but only while this terminal is actually on screen.</summary>
+    private void UpdateEffectTimer()
+    {
+        var interval = _effects.Select(RenderEffects.Interval).Where(i => i is not null).Select(i => i!.Value).DefaultIfEmpty(TimeSpan.Zero).Min();
+        _effectTimer.Stop();
+        if (interval == TimeSpan.Zero || !_shown || VisualRoot is null) return;
+        _effectTimer.Interval = VisualRoot is Window { IsActive: false } ? interval * 3 : interval;   // a window you are not looking at animates slowly
+        _effectTimer.Start();
+    }
+
+    // ---- lifecycle ----
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (VisualRoot is Window w) { _window = w; w.Activated += OnWindowActivity; w.Deactivated += OnWindowActivity; }
+        UpdateEffectTimer();
+        MeasureCell();
+        InvalidateArrange();
+        Focus();
+    }
+
+    protected override void OnGotFocus(FocusChangedEventArgs e)
+    {
+        base.OnGotFocus(e);
+        RestartBlink();
+        if (_session?.Emulator.FocusReporting == true) _session.Send([0x1B, (byte)'[', (byte)'I']);
+    }
+
+    protected override void OnLostFocus(FocusChangedEventArgs e)
+    {
+        base.OnLostFocus(e);
+        if (_session?.Emulator.FocusReporting == true) _session.Send([0x1B, (byte)'[', (byte)'O']);
+        _blinkTimer.Stop();
+        _cursorOn = true;
+        Repaint();
+    }
+
+    private void RestartBlink()
+    {
+        _cursorOn = true;
+        _blinkTimer.Stop();
+        if (_preview is null) _blinkTimer.Start();
+        Repaint();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _blinkTimer.Stop();
+        _effectTimer.Stop();
+        if (_window is { } win) { win.Activated -= OnWindowActivity; win.Deactivated -= OnWindowActivity; _window = null; }
+        // Splitting re-parents live panes, which detaches and re-attaches them within one call.
+        // Only end the shell if we are still detached once that has finished.
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (this.VisualRoot is not null) { RestartBlink(); UpdateEffectTimer(); return; }
+            _session?.Dispose();
+            _session = null;
+            _layer.Dispose();
+        }, Avalonia.Threading.DispatcherPriority.Send);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var size = base.ArrangeOverride(finalSize);
+        foreach (var layer in new[] { _text, _above }) { layer.Measure(finalSize); layer.Arrange(new Rect(finalSize)); }
+        _frameDirty = true;
+        if (_preview is not null) return size;
+        var cols = Math.Max(2, (int)((finalSize.Width - 2 * PadX) / _cellW));
+        var rows = Math.Max(1, (int)((finalSize.Height - 2 * PadY) / _cellH));
+        if (finalSize.Width < _cellW + 2 * PadX || finalSize.Height < _cellH + 2 * PadY) return size;
+
+        if (_session is null)
+        {
+            _cols = cols; _rows = rows;
+            StartSession();
+        }
+        else if (cols != _cols || rows != _rows)
+        {
+            _cols = cols; _rows = rows;
+            _session.Resize(cols, rows);
+            Repaint();
+        }
+        return size;
+    }
+
+    private void StartSession()
+    {
+        TerminalSession session;
+        try
+        {
+            session = new TerminalSession(_cols, _rows, _profile);
+        }
+        catch (Exception e)
+        {
+            // Show why (bad path, missing executable...) instead of leaving an empty tab with no clue.
+            _startError = $"Could not start \"{_profile.Name}\" ({_profile.Command}):\n{e.Message}\n\nCheck the profile in your profiles.json.";
+            Repaint();
+            return;
+        }
+        session.Changed += OnSessionOutput;
+        session.Emulator.Notification += (title, body) => Dispatcher.UIThread.Post(() => NotificationRequested?.Invoke(title, body));
+        session.Emulator.CommandFinished += mark => Dispatcher.UIThread.Post(() =>
+            CommandFinished?.Invoke(mark.ExitCode ?? 0, mark.Duration ?? TimeSpan.Zero));
+        session.Emulator.ClipboardWrite += text => Dispatcher.UIThread.Post(async () =>
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
+        });
+        session.Emulator.Bell += () => Dispatcher.UIThread.Post(() =>
+        {
+            BellRang?.Invoke();
+            _bellUntil = DateTime.UtcNow.AddMilliseconds(140);
+            Repaint();
+            DispatcherTimer.RunOnce(Repaint, TimeSpan.FromMilliseconds(160));
+        });
+        session.Exited += _ => Dispatcher.UIThread.Post(() => ShellExited?.Invoke());
+        session.Emulator.TitleChanged += () =>
+            Dispatcher.UIThread.Post(() => TitleChanged?.Invoke(session.Emulator.Title));
+        _session = session;
+        MeasureCell();                                  // tells the emulator how big a cell is, for inline images
+    }
+
+    private void RequestRepaint()
+    {
+        // Coalesce bursts of output and video frames into one repaint per UI frame.
+        if (System.Threading.Interlocked.Exchange(ref _invalidatePending, 1) == 1) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            System.Threading.Interlocked.Exchange(ref _invalidatePending, 0);
+            // A program drawing a whole frame (mode 2026) is not shown half-finished; look again shortly.
+            if (_session?.Emulator.SynchronizedOutput == true) { DispatcherTimer.RunOnce(RequestRepaint, TimeSpan.FromMilliseconds(40)); return; }
+            Repaint();
+        }, DispatcherPriority.Render);
+    }
+
+    // ---- rendering ----
+
+    private Typeface TypefaceFor(bool bold, bool italic)
+    {
+        if (!_typefaces.TryGetValue((bold, italic), out var tf))
+            _typefaces[(bold, italic)] = tf = new Typeface(_font,
+                italic ? FontStyle.Italic : FontStyle.Normal, bold ? FontWeight.Bold : FontWeight.Medium);
+        return tf;
+    }
+
+    private SolidColorBrush BrushFor(Color c)
+    {
+        if (!_brushes.TryGetValue(c, out var b)) _brushes[c] = b = new SolidColorBrush(c);
+        return b;
+    }
+
+    private FormattedText Format(string text, Typeface tf, IBrush brush) =>
+        new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, _fontSize, brush);
+
+    private void MeasureCell()
+    {
+        var ft = Format("M", TypefaceFor(false, false), Brushes.White);
+        // Snap the cell to whole device pixels so glyphs land on the pixel grid instead of being blurred between pixels.
+        var scale = (VisualRoot as TopLevel)?.RenderScaling ?? 2.0;
+        _cellW = Math.Round(ft.WidthIncludingTrailingWhitespace * scale) / scale;
+        _cellH = Math.Ceiling(ft.Height * scale) / scale;
+        if (_session is { } session) session.Emulator.CellPixels = ((int)Math.Round(_cellW * scale), (int)Math.Round(_cellH * scale));
+    }
+
+    private IReadOnlyList<IRenderEffect> _effects = [];
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly Avalonia.Threading.DispatcherTimer _effectTimer = new();
+    private bool _shown = true;
+    private Window? _window;
+    private void OnWindowActivity(object? sender, EventArgs e) => UpdateEffectTimer();
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<InlineImage, Avalonia.Media.Imaging.Bitmap?> _bitmaps = new();
+
+    private void DrawImages(DrawingContext ctx, TerminalEmulator emu)
+    {
+        lock (emu.SyncRoot)
+        {
+            if (emu.Images.Count == 0) return;
+            var buf = emu.Buffer;
+            var top = buf.ScrollbackCount - _viewOffset;
+            foreach (var image in emu.Images)
+            {
+                var line = buf.HistoryLine(image.Line);
+                if (line < 0 || line + image.Rows <= top || line >= top + _rows) continue;
+                if (!_bitmaps.TryGetValue(image, out var bitmap))
+                {
+                    try { bitmap = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(image.Data)); }
+                    catch (Exception) { bitmap = null; }              // corrupt data: leave the reserved rows blank
+                    _bitmaps.Add(image, bitmap);
+                }
+                if (bitmap is null) continue;
+                ctx.DrawImage(bitmap, new Rect(PadX, PadY + (line - top) * _cellH, image.Cols * _cellW, image.Rows * _cellH));
+            }
+        }
+    }
+}

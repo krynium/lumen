@@ -1,0 +1,184 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace MyConsole.Profiles;
+
+/// <summary>
+/// Result of reading a profiles file. <see cref="Set"/> is null when nothing usable was found;
+/// <see cref="Messages"/> lists everything that was wrong or skipped (it can be non-empty even when Set is not).
+/// </summary>
+public sealed record ParseResult(ProfileSet? Set, IReadOnlyList<string> Messages);
+
+/// <summary>Reads and writes the JSON profiles file, validating as it goes.</summary>
+public static partial class ProfileFile
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    [GeneratedRegex("^#[0-9A-Fa-f]{6}$")]
+    private static partial Regex HexColor();
+
+    private sealed class FileDto
+    {
+        public string? DefaultProfile { get; set; }
+        public List<ProfileDto>? Profiles { get; set; }
+    }
+
+    private sealed class ProfileDto
+    {
+        public string? Name { get; set; }
+        public string? Command { get; set; }
+        public List<string>? Args { get; set; }
+        public string? Cwd { get; set; }
+        public string? Accent { get; set; }
+        public string? Background { get; set; }
+        public string? Foreground { get; set; }
+        public Dictionary<string, string>? Env { get; set; }
+        public string? FontFamily { get; set; }
+        public double? FontSize { get; set; }
+        public string? CursorColor { get; set; }
+        public string? Theme { get; set; }
+        public string? Effect { get; set; }
+        public double? EffectStrength { get; set; }
+        public MediaDto? Image { get; set; }
+        public MediaDto? Video { get; set; }
+    }
+
+    private sealed class MediaDto
+    {
+        public string? Path { get; set; }
+        public double? Opacity { get; set; }
+        public string? Fit { get; set; }
+    }
+
+    public static ParseResult Parse(string json)
+    {
+        FileDto? dto;
+        try
+        {
+            dto = JsonSerializer.Deserialize<FileDto>(json, Options);
+        }
+        catch (JsonException e)
+        {
+            var where = e.LineNumber is { } line ? $" (line {line + 1})" : "";
+            return new ParseResult(null, [$"Invalid JSON{where}: {e.Message.Split('.')[0]}"]);
+        }
+
+        if (dto?.Profiles is null)
+            return new ParseResult(null, ["The file has no \"profiles\" list."]);
+
+        var messages = new List<string>();
+        var profiles = new List<Profile>();
+        for (var i = 0; i < dto.Profiles.Count; i++)
+        {
+            var d = dto.Profiles[i];
+            var label = string.IsNullOrWhiteSpace(d?.Name) ? $"profile #{i + 1}" : $"profile \"{d.Name}\"";
+
+            if (d is null || string.IsNullOrWhiteSpace(d.Name)) { messages.Add($"Skipped {label}: missing \"name\"."); continue; }
+            if (string.IsNullOrWhiteSpace(d.Command)) { messages.Add($"Skipped {label}: missing \"command\"."); continue; }
+            if (profiles.Any(p => ProfileSet.Same(p.Name, d.Name))) { messages.Add($"Skipped {label}: duplicate name."); continue; }
+
+            profiles.Add(new Profile(
+                d.Name.Trim(),
+                d.Command.Trim(),
+                d.Args?.ToArray() ?? [],
+                string.IsNullOrWhiteSpace(d.Cwd) ? null : d.Cwd,
+                Color(d.Accent, "accent", label, messages) ?? Profile.DefaultAccent,
+                Color(d.Background, "background", label, messages),
+                Color(d.Foreground, "foreground", label, messages),
+                d.Env,
+                string.IsNullOrWhiteSpace(d.FontFamily) ? null : d.FontFamily.Trim(),
+                FontSize(d.FontSize, label, messages),
+                Color(d.CursorColor, "cursorColor", label, messages),
+                Media(d.Image, "image", label, messages),
+                Media(d.Video, "video", label, messages),
+                string.IsNullOrWhiteSpace(d.Theme) ? null : d.Theme.Trim(),
+                string.IsNullOrWhiteSpace(d.Effect) ? null : d.Effect.Trim(),
+                d.EffectStrength is { } g ? Math.Clamp(g, 0, 1) : null));
+        }
+
+        if (profiles.Count == 0)
+        {
+            messages.Add("No valid profiles found.");
+            return new ParseResult(null, messages);
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.DefaultProfile) && !profiles.Any(p => ProfileSet.Same(p.Name, dto.DefaultProfile)))
+            messages.Add($"defaultProfile \"{dto.DefaultProfile}\" does not exist; using \"{profiles[0].Name}\".");
+
+        return new ParseResult(new ProfileSet(profiles, dto.DefaultProfile ?? ""), messages);
+    }
+
+    private static double FontSize(double? value, string label, List<string> messages)
+    {
+        if (value is null) return Profile.DefaultFontSize;
+        if (value is >= Profile.MinFontSize and <= Profile.MaxFontSize) return value.Value;
+        messages.Add($"{label}: \"fontSize\" must be between {Profile.MinFontSize} and {Profile.MaxFontSize}; using {Profile.DefaultFontSize}.");
+        return Profile.DefaultFontSize;
+    }
+
+    private static BackgroundMedia? Media(MediaDto? d, string field, string label, List<string> messages)
+    {
+        if (d is null) return null;
+        if (string.IsNullOrWhiteSpace(d.Path))
+        {
+            messages.Add($"{label}: \"{field}\" needs a \"path\"; ignored.");
+            return null;
+        }
+        var opacity = d.Opacity ?? 0.35;
+        if (opacity is < 0 or > 1)
+        {
+            messages.Add($"{label}: \"{field}.opacity\" must be between 0 and 1; using 0.35.");
+            opacity = 0.35;
+        }
+        var fit = MediaFit.Cover;
+        if (!string.IsNullOrWhiteSpace(d.Fit) && !Enum.TryParse(d.Fit, ignoreCase: true, out fit))
+        {
+            messages.Add($"{label}: \"{field}.fit\" must be cover, contain, stretch or center; using cover.");
+            fit = MediaFit.Cover;
+        }
+        return new BackgroundMedia(d.Path, opacity, fit);
+    }
+
+    private static string? Color(string? value, string field, string label, List<string> messages)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        if (HexColor().IsMatch(value)) return value;
+        messages.Add($"{label}: \"{field}\" must look like #RRGGBB, got \"{value}\"; ignored.");
+        return null;
+    }
+
+    private static MediaDto? ToDto(BackgroundMedia? m) =>
+        m is null ? null : new MediaDto { Path = m.Path, Opacity = m.Opacity, Fit = m.Fit.ToString().ToLowerInvariant() };
+
+    public static string Serialize(ProfileSet set) => JsonSerializer.Serialize(new FileDto
+    {
+        DefaultProfile = set.Default.Name,
+        Profiles = set.Profiles.Select(p => new ProfileDto
+        {
+            Name = p.Name,
+            Command = p.Command,
+            Args = [.. p.Args],
+            Cwd = p.Cwd,
+            Accent = p.Accent,
+            Background = p.Background,
+            Foreground = p.Foreground,
+            Env = p.Env?.ToDictionary(kv => kv.Key, kv => kv.Value),
+            FontFamily = p.FontFamily,
+            FontSize = Math.Abs(p.FontSize - Profile.DefaultFontSize) < 0.001 ? null : p.FontSize,
+            CursorColor = p.CursorColor,
+            Image = ToDto(p.Image),
+            Video = ToDto(p.Video),
+            Theme = p.Theme,
+            Effect = p.Effect,
+            EffectStrength = p.EffectStrength,
+        }).ToList(),
+    }, Options);
+}

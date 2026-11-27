@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>MyConsole - docked settings (prototype)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#181818;--panel:#242427;--panel2:#1d1d20;--line:#333337;--line2:#3d3d42;--text:#ececec;--muted:#8d8d94;--accent:#5b9dff;--accent-soft:rgba(91,157,255,.14);--danger:#f2625f;font-family:Inter,-apple-system,system-ui,sans-serif;font-size:13.5px;color:var(--text)}
+*{box-sizing:border-box}html{color-scheme:dark}html,body{margin:0;height:100%;background:#0f0f10;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+.win{height:100vh;display:flex;flex-direction:column;background:var(--bg)}
+.titlebar{height:40px;display:flex;align-items:flex-end;gap:2px;padding:0 12px 0 78px;flex:none}
+.ttab{display:flex;align-items:center;gap:8px;padding:0 14px;height:32px;border-radius:8px 8px 0 0;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent}
+.ttab.on{color:var(--text);background:#1e1e1e}.ttab .d{width:8px;height:8px;border-radius:50%}
+.ttab.add{padding:0 10px}.sp{flex:1}
+.gear{height:28px;width:30px;margin-bottom:4px;border:0;border-radius:6px;background:none;color:#c8c8c8;cursor:pointer;font-size:15px}
+.gear:hover,.gear.on{background:#3a3a3a;color:#fff}
+.body{flex:1;display:flex;min-height:0}
+.termwrap{flex:1;min-width:0;position:relative;display:flex}
+.term{flex:1;padding:12px 16px;font-family:ui-monospace,"JetBrains Mono",Menlo,monospace;line-height:1.5;white-space:pre;overflow:hidden;transition:background .15s,color .15s}
+.cur{display:inline-block;width:.6em;height:1.1em;vertical-align:text-bottom;animation:b 1.1s steps(1) infinite}@keyframes b{50%{opacity:0}}
+.resize{position:absolute;right:8px;bottom:6px;font-size:11px;color:#fff8;background:#0008;padding:2px 8px;border-radius:6px}
+/* docked panel */
+.dock{width:440px;min-width:340px;max-width:70vw;background:#1e1e1e;border-left:1px solid var(--line);display:none;flex-direction:column;position:relative;flex:none}
+.dock.open{display:flex}
+.grip{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:5}.grip:hover,.grip.drag{background:var(--accent)}
+.dhead{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 0}
+.dhead h1{margin:0;font-size:17px;font-weight:650}
+.x{background:none;border:0;color:var(--muted);font-size:16px;cursor:pointer;border-radius:6px;width:28px;height:28px}.x:hover{background:#333;color:#fff}
+.tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line)}
+.tab{background:none;border:0;padding:8px 12px;color:var(--muted);cursor:pointer;position:relative;font-weight:500}.tab:hover{color:var(--text)}
+.tab.on{color:var(--text)}.tab.on::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--accent);border-radius:2px}
+.dscroll{flex:1;overflow-y:auto;padding:14px 16px 24px}
+.page{display:none}.page.on{display:block}
+.pick{display:flex;gap:6px;align-items:center;margin-bottom:12px}
+.pick select{flex:1;font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.card h3{margin:0 0 2px;font-size:14px}.card .desc{color:var(--muted);font-size:12px;margin-bottom:12px}
+label.f{display:block}label.f>span{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.hint{font-size:11.5px;color:var(--muted);margin-top:4px}
+input[type=text],input[type=number],select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 10px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+textarea{resize:vertical;min-height:34px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}.stack>*+*{margin-top:12px}
+.btn{background:#303034;border:0;border-radius:8px;padding:6px 11px;cursor:pointer;font-size:12px}.btn:hover{background:#3a3a3f}.btn:disabled{opacity:.4;cursor:default}.btn.danger{color:var(--danger)}.btn.pri{background:var(--accent);color:#fff}
+.subtabs{display:flex;gap:2px;margin-bottom:12px}.sub{background:none;border:0;padding:6px 12px;border-radius:7px;color:var(--muted);cursor:pointer}.sub.on{background:#35353a;color:var(--text)}
+.sec{display:none}.sec.on{display:block}
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
+.theme{border-radius:9px;padding:8px 9px;cursor:pointer;border:2px solid transparent;font-size:11px}.theme.on{border-color:var(--accent)}
+.theme .bars{display:flex;gap:2px;margin:4px 0 5px}.theme .bars b{width:9px;height:5px;border-radius:2px}
+.color{display:flex;align-items:center;gap:6px}.sw{width:26px;height:26px;border-radius:7px;border:1px solid var(--line2);position:relative;overflow:hidden;flex:none}.sw input{position:absolute;inset:-6px;width:40px;height:40px;opacity:0;cursor:pointer}
+.color input[type=text]{width:88px;font-family:ui-monospace,Menlo,monospace}.color input.unset{color:var(--muted)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0}.row+.row{border-top:1px solid var(--line)}.row .d{font-size:11.5px;color:var(--muted);margin-top:2px}
+.switch{position:relative;width:40px;height:23px;flex:none}.switch input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer;z-index:1}.switch i{position:absolute;inset:0;border-radius:12px;background:#4a4a50;transition:.2s}.switch i::after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:#fff;transition:.2s}.switch input:checked+i{background:var(--accent)}.switch input:checked+i::after{transform:translateX(17px)}
+kbd{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:#333337;padding:2px 8px;border-radius:6px;border:1px solid #424248}
+.keys{display:grid;grid-template-columns:1fr auto;gap:0}.keys>div{padding:9px 0;border-top:1px solid var(--line)}.keys>div:nth-child(-n+2){border-top:0}.keys>div:nth-child(even){text-align:right}
+.note{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#2d2d30;border:1px solid #444;padding:6px 14px;border-radius:999px;font-size:12px;color:#ccc}
+</style></head><body>
+<div class="win">
+  <div class="titlebar" id="titlebar"></div>
+  <div class="body">
+    <div class="termwrap"><div class="term" id="term"></div><div class="resize" id="size"></div></div>
+    <aside class="dock" id="dock">
+      <div class="grip" id="grip"></div>
+      <div class="dhead"><h1>Settings</h1><button class="x" id="close" title="Close (Esc)">&#x2715;</button></div>
+      <div class="tabs" id="tabs"><button class="tab on" data-p="profiles">Profiles</button><button class="tab" data-p="general">General</button><button class="tab" data-p="keys">Shortcuts</button><button class="tab" data-p="about">About</button></div>
+      <div class="dscroll">
+        <section class="page on" id="p-profiles">
+          <div class="pick"><select id="profSel"></select><button class="btn pri" id="add">&#xFF0B; New</button></div>
+          <div class="pick" style="flex-wrap:wrap"><button class="btn" id="def">Make default</button><button class="btn" id="dup">Duplicate</button><button class="btn" id="up">&uarr;</button><button class="btn" id="down">&darr;</button><span class="sp"></span><button class="btn danger" id="del">Delete</button></div>
+          <div class="subtabs" id="subtabs"><button class="sub on" data-s="shell">Shell</button><button class="sub" data-s="look">Appearance</button><button class="sub" data-s="bg">Background</button></div>
+          <div class="sec on" id="s-shell"><div class="card"><h3>Shell</h3><div class="desc">What runs when you open a tab with this profile.</div><div class="stack">
+            <div class="g2"><label class="f"><span>Name</span><input type="text" id="f-name"></label><label class="f"><span>Tab color</span><div class="color" id="c-accent"></div></label></div>
+            <label class="f"><span>Command</span><input type="text" id="f-command"></label>
+            <div class="g2"><label class="f"><span>Arguments</span><textarea id="f-args" rows="1"></textarea><div class="hint">One per line.</div></label><label class="f"><span>Start folder</span><input type="text" id="f-cwd" placeholder="home folder"></label></div></div></div></div>
+          <div class="sec" id="s-look">
+            <div class="card"><h3>Color theme</h3><div class="desc">Changes your terminal on the left right away.</div><div class="themes" id="themes"></div></div>
+            <div class="card"><h3>Text</h3><div class="desc">Colors here override the theme.</div><div class="stack">
+              <label class="f"><span>Font</span><input type="text" id="f-font" placeholder="default (Menlo / Consolas)"></label>
+              <div class="g2"><label class="f"><span>Size</span><input type="number" id="f-size" min="6" max="72"></label><label class="f"><span>Text</span><div class="color" id="c-fg"></div></label><label class="f"><span>Background</span><div class="color" id="c-bg"></div></label><label class="f"><span>Cursor</span><div class="color" id="c-cursor"></div></label></div></div></div></div>
+          <div class="sec" id="s-bg"><div class="card"><h3>Background</h3><div class="desc">A picture or a muted, looping video behind the text.</div><div class="stack">
+            <label class="f"><span>Picture</span><input type="text" placeholder="none"></label><label class="f"><span>Video</span><input type="text" placeholder="none"></label>
+            <label class="f"><span>Opacity</span><input type="range" style="width:100%" min="0" max="100" value="35"></label></div></div></div>
+        </section>
+        <section class="page" id="p-general"><div class="card">
+          <div class="row"><div><div>Notify me</div><div class="d">When a background tab finishes or needs an answer.</div></div><label class="switch"><input type="checkbox" checked><i></i></label></div>
+          <div class="row"><div><div>Show the last lines of output</div><div class="d">Put the end of the output in the notification.</div></div><label class="switch"><input type="checkbox" checked><i></i></label></div>
+          <div class="row"><div><div>Text padding</div><div class="d">Space between text and the pane edge.</div></div><input type="number" id="pad" value="8" min="0" max="40" style="width:80px"></div>
+          <div class="row"><div><div>Confirm multi-line paste</div></div><label class="switch"><input type="checkbox" checked><i></i></label></div>
+          <div class="row"><div><div>Reopen my tabs</div></div><label class="switch"><input type="checkbox" checked><i></i></label></div></div></section>
+        <section class="page" id="p-keys"><div class="card"><div class="keys" id="keys"></div></div></section>
+        <section class="page" id="p-about"><div class="card"><h3>MyConsole</h3><div class="desc">A terminal built for working with AI agents.</div><code style="color:var(--muted)">~/.config/myconsole</code><div style="margin-top:12px"><button class="btn">Show config folder</button></div></div></section>
+      </div>
+    </aside>
+  </div>
+</div>
+<div class="note" id="note">Click the gear (or press &#x2318;,) to dock Settings. Drag its left edge to resize.</div>
+<script>
+const THEMES=[{"name": "Default", "bg": "#1E1E1E", "fg": "#D4D4D4", "cursor": "#FFFFFF", "ansi": ["#000000", "#CD3131", "#0DBC79", "#E5E510", "#2472C8", "#BC3FBC", "#11A8CD", "#E5E5E5", "#666666", "#F14C4C", "#23D18B", "#F5F543", "#3B8EEA", "#D670D6", "#29B8DB", "#FFFFFF"]}, {"name": "Dracula", "bg": "#282A36", "fg": "#F8F8F2", "cursor": "#F8F8F2", "ansi": ["#21222C", "#FF5555", "#50FA7B", "#F1FA8C", "#BD93F9", "#FF79C6", "#8BE9FD", "#F8F8F2", "#6272A4", "#FF6E6E", "#69FF94", "#FFFFA5", "#D6ACFF", "#FF92DF", "#A4FFFF", "#FFFFFF"]}, {"name": "Tokyo Night", "bg": "#1A1B26", "fg": "#C0CAF5", "cursor": "#C0CAF5", "ansi": ["#15161E", "#F7768E", "#9ECE6A", "#E0AF68", "#7AA2F7", "#BB9AF7", "#7DCFFF", "#A9B1D6", "#414868", "#F7768E", "#9ECE6A", "#E0AF68", "#7AA2F7", "#BB9AF7", "#7DCFFF", "#C0CAF5"]}, {"name": "Catppuccin Mocha", "bg": "#1E1E2E", "fg": "#CDD6F4", "cursor": "#F5E0DC", "ansi": ["#45475A", "#F38BA8", "#A6E3A1", "#F9E2AF", "#89B4FA", "#F5C2E7", "#94E2D5", "#BAC2DE", "#585B70", "#F38BA8", "#A6E3A1", "#F9E2AF", "#89B4FA", "#F5C2E7", "#94E2D5", "#A6ADC8"]}, {"name": "Nord", "bg": "#2E3440", "fg": "#D8DEE9", "cursor": "#D8DEE9", "ansi": ["#3B4252", "#BF616A", "#A3BE8C", "#EBCB8B", "#81A1C1", "#B48EAD", "#88C0D0", "#E5E9F0", "#4C566A", "#BF616A", "#A3BE8C", "#EBCB8B", "#81A1C1", "#B48EAD", "#8FBCBB", "#ECEFF4"]}, {"name": "Gruvbox Dark", "bg": "#282828", "fg": "#EBDBB2", "cursor": "#EBDBB2", "ansi": ["#282828", "#CC241D", "#98971A", "#D79921", "#458588", "#B16286", "#689D6A", "#A89984", "#928374", "#FB4934", "#B8BB26", "#FABD2F", "#83A598", "#D3869B", "#8EC07C", "#EBDBB2"]}, {"name": "One Dark", "bg": "#282C34", "fg": "#ABB2BF", "cursor": "#528BFF", "ansi": ["#282C34", "#E06C75", "#98C379", "#E5C07B", "#61AFEF", "#C678DD", "#56B6C2", "#ABB2BF", "#5C6370", "#E06C75", "#98C379", "#E5C07B", "#61AFEF", "#C678DD", "#56B6C2", "#FFFFFF"]}, {"name": "Solarized Dark", "bg": "#002B36", "fg": "#839496", "cursor": "#93A1A1", "ansi": ["#073642", "#DC322F", "#859900", "#B58900", "#268BD2", "#D33682", "#2AA198", "#EEE8D5", "#586E75", "#CB4B16", "#586E75", "#657B83", "#839496", "#6C71C4", "#93A1A1", "#FDF6E3"]}, {"name": "Solarized Light", "bg": "#FDF6E3", "fg": "#657B83", "cursor": "#586E75", "ansi": ["#073642", "#DC322F", "#859900", "#B58900", "#268BD2", "#D33682", "#2AA198", "#EEE8D5", "#586E75", "#CB4B16", "#586E75", "#657B83", "#839496", "#6C71C4", "#93A1A1", "#FDF6E3"]}, {"name": "GitHub Light", "bg": "#FFFFFF", "fg": "#24292F", "cursor": "#044289", "ansi": ["#24292F", "#CF222E", "#116329", "#4D2D00", "#0969DA", "#8250DF", "#1B7C83", "#6E7781", "#57606A", "#A40E26", "#1A7F37", "#633C01", "#218BFF", "#A475F9", "#3192AA", "#8C959F"]}, {"name": "Catppuccin Macchiato", "bg": "#24273A", "fg": "#CAD3F5", "cursor": "#F4DBD6", "ansi": ["#494D64", "#ED8796", "#A6DA95", "#EED49F", "#8AADF4", "#F5BDE6", "#8BD5CA", "#B8C0E0", "#5B6078", "#ED8796", "#A6DA95", "#EED49F", "#8AADF4", "#F5BDE6", "#8BD5CA", "#A5ADCB"]}, {"name": "Catppuccin Frapp\u00e9", "bg": "#303446", "fg": "#C6D0F5", "cursor": "#F2D5CF", "ansi": ["#51576D", "#E78284", "#A6D189", "#E5C890", "#8CAAEE", "#F4B8E4", "#81C8BE", "#B5BFE2", "#626880", "#E78284", "#A6D189", "#E5C890", "#8CAAEE", "#F4B8E4", "#81C8BE", "#A5ADCE"]}, {"name": "Catppuccin Latte", "bg": "#EFF1F5", "fg": "#4C4F69", "cursor": "#DC8A78", "ansi": ["#5C5F77", "#D20F39", "#40A02B", "#DF8E1D", "#1E66F5", "#EA76CB", "#179299", "#ACB0BE", "#6C6F85", "#D20F39", "#40A02B", "#DF8E1D", "#1E66F5", "#EA76CB", "#179299", "#BCC0CC"]}, {"name": "Ros\u00e9 Pine", "bg": "#191724", "fg": "#E0DEF4", "cursor": "#E0DEF4", "ansi": ["#26233A", "#EB6F92", "#31748F", "#F6C177", "#9CCFD8", "#C4A7E7", "#EBBCBA", "#E0DEF4", "#6E6A86", "#EB6F92", "#31748F", "#F6C177", "#9CCFD8", "#C4A7E7", "#EBBCBA", "#E0DEF4"]}, {"name": "Ros\u00e9 Pine Dawn", "bg": "#FAF4ED", "fg": "#575279", "cursor": "#575279", "ansi": ["#F2E9E1", "#B4637A", "#286983", "#EA9D34", "#56949F", "#907AA9", "#D7827E", "#575279", "#9893A5", "#B4637A", "#286983", "#EA9D34", "#56949F", "#907AA9", "#D7827E", "#575279"]}, {"name": "Everforest Dark", "bg": "#2D353B", "fg": "#D3C6AA", "cursor": "#D3C6AA", "ansi": ["#475258", "#E67E80", "#A7C080", "#DBBC7F", "#7FBBB3", "#D699B6", "#83C092", "#D3C6AA", "#475258", "#E67E80", "#A7C080", "#DBBC7F", "#7FBBB3", "#D699B6", "#83C092", "#D3C6AA"]}, {"name": "Kanagawa", "bg": "#1F1F28", "fg": "#DCD7BA", "cursor": "#C8C093", "ansi": ["#16161D", "#C34043", "#76946A", "#C0A36E", "#7E9CD8", "#957FB8", "#6A9589", "#C8C093", "#727169", "#E82424", "#98BB6C", "#E6C384", "#7FB4CA", "#938AA9", "#7AA89F", "#DCD7BA"]}, {"name": "Monokai", "bg": "#272822", "fg": "#F8F8F2", "cursor": "#F8F8F0", "ansi": ["#272822", "#F92672", "#A6E22E", "#F4BF75", "#66D9EF", "#AE81FF", "#A1EFE4", "#F8F8F2", "#75715E", "#F92672", "#A6E22E", "#F4BF75", "#66D9EF", "#AE81FF", "#A1EFE4", "#F9F8F5"]}, {"name": "Ayu Dark", "bg": "#0B0E14", "fg": "#BFBDB6", "cursor": "#E6B450", "ansi": ["#11151C", "#EA6C73", "#7FD962", "#F9AF4F", "#53BDFA", "#CDA1FA", "#90E1C6", "#C7C7C7", "#686868", "#F07178", "#AAD94C", "#FFB454", "#59C2FF", "#D2A6FF", "#95E6CB", "#FFFFFF"]}, {"name": "Night Owl", "bg": "#011627", "fg": "#D6DEEB", "cursor": "#80A4C2", "ansi": ["#011627", "#EF5350", "#22DA6E", "#C5E478", "#82AAFF", "#C792EA", "#21C7A8", "#FFFFFF", "#575656", "#EF5350", "#22DA6E", "#FFEB95", "#82AAFF", "#C792EA", "#7FDBCA", "#FFFFFF"]}, {"name": "GitHub Dark", "bg": "#0D1117", "fg": "#C9D1D9", "cursor": "#58A6FF", "ansi": ["#484F58", "#FF7B72", "#3FB950", "#D29922", "#58A6FF", "#BC8CFF", "#39C5CF", "#B1BAC4", "#6E7681", "#FFA198", "#56D364", "#E3B341", "#79C0FF", "#D2A8FF", "#56D4DD", "#F0F6FC"]}, {"name": "Gruvbox Light", "bg": "#FBF1C7", "fg": "#3C3836", "cursor": "#3C3836", "ansi": ["#FBF1C7", "#CC241D", "#98971A", "#D79921", "#458588", "#B16286", "#689D6A", "#7C6F64", "#928374", "#9D0006", "#79740E", "#B57614", "#076678", "#8F3F71", "#427B58", "#3C3836"]}, {"name": "One Light", "bg": "#FAFAFA", "fg": "#383A42", "cursor": "#526FFF", "ansi": ["#383A42", "#E45649", "#50A14F", "#C18401", "#4078F2", "#A626A4", "#0184BC", "#A0A1A7", "#4F525E", "#E06C75", "#98C379", "#E5C07B", "#61AFEF", "#C678DD", "#56B6C2", "#FFFFFF"]}];
+let profiles=[{name:"zsh",command:"/bin/zsh",args:["-l"],cwd:"",accent:"#5FD38D",theme:null,fg:null,bg:null,cursor:null,font:"",size:14},{name:"bash",command:"/bin/bash",args:["-l"],cwd:"",accent:"#F0A04B",theme:null,fg:null,bg:null,cursor:null,font:"",size:14},{name:"PowerShell",command:"/usr/local/bin/pwsh",args:["-NoLogo"],cwd:"",accent:"#4A9EFF",theme:null,fg:null,bg:null,cursor:null,font:"",size:14}];
+let defaultName="zsh",tabs=[0,1,2],active=0,sel=0;           // tabs hold profile indexes; sel = profile shown in settings
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const theme=p=>THEMES.find(t=>t.name===p.theme)||THEMES[0],cur=()=>profiles[sel];
+function drawTabs(){
+  $("#titlebar").innerHTML=tabs.map((pi,i)=>`<div class="ttab ${i===active?"on":""}" data-i="${i}" style="${i===active?`border-bottom-color:${profiles[pi].accent}`:""}"><span class="d" style="background:${profiles[pi].accent}"></span>${profiles[pi].name}</div>`).join("")+`<div class="ttab add" id="newtab">+</div><span class="sp"></span><button class="gear ${$("#dock").classList.contains("open")?"on":""}" id="gear" title="Settings">&#9881;</button>`;
+  $$(".ttab[data-i]").forEach(t=>t.onclick=()=>{active=+t.dataset.i;sel=tabs[active];syncAll()});
+  $("#newtab").onclick=()=>{tabs.push(sel);active=tabs.length-1;syncAll()};
+  $("#gear").onclick=toggle;
+}
+function render(){
+  const p=profiles[tabs[active]],t=theme(p),bg=p.bg||t.bg,fg=p.fg||t.fg,cu=p.cursor||t.cursor,a=t.ansi,term=$("#term");
+  term.style.background=bg;term.style.color=fg;term.style.fontSize=p.size+"px";
+  term.style.fontFamily=p.font?`"${p.font.split(",")[0].trim()}",ui-monospace,Menlo,monospace`:"";
+  term.style.padding=`${Math.round(pad*.75)}px ${pad}px`;
+  const c=(i,s)=>`<span style="color:${a[i]}">${s}</span>`,b=(i,s)=>`<span style="color:${a[i]};font-weight:700">${s}</span>`;
+  const prompt=`${b(2,"max@mac")}:${b(4,"~/projects")}$ `;
+  term.innerHTML=`${prompt}ls --color\n${c(4,"docs")}  ${c(4,"src")}  ${c(2,"build.sh")}  README.md  ${c(1,"archive.zip")}\n${prompt}git status\nOn branch ${c(2,"main")}\n  ${c(1,"modified:")}   src/Terminal.cs\n  ${c(2,"new file:")}   src/Themes.cs\n${prompt}claude\n${c(5,"&#10022;")} Tests passed ${c(2,"&#10003;")} 14/14. Want me to commit these changes? ${c(3,"(y/n)")}\n${a.slice(0,8).map((x,i)=>`<span style="background:${x};color:${i?bg:a[15]}">  </span>`).join("")}\n${prompt}<span class="cur" style="background:${cu}"></span>`.replace(/\\n/g,"\n");
+  const cols=Math.floor((term.clientWidth-2*pad)/(p.size*.6)),rows=Math.floor((term.clientHeight-1.5*pad)/(p.size*1.5));
+  $("#size").textContent=`${cols} x ${rows}`;
+}
+let pad=8;
+$("#pad").oninput=e=>{pad=Math.min(40,Math.max(0,+e.target.value||0));render()};
+// ---- dock ----
+function toggle(){$("#dock").classList.toggle("open");$("#note").style.display="none";if($("#dock").classList.contains("open")){sel=tabs[active];syncAll()}else{drawTabs();render()}}
+$("#close").onclick=toggle;
+addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#dock").classList.contains("open"))toggle();if((e.metaKey||e.ctrlKey)&&e.key===",")toggle()});
+const grip=$("#grip");grip.onpointerdown=e=>{grip.setPointerCapture(e.pointerId);grip.classList.add("drag")};
+grip.onpointermove=e=>{if(!grip.classList.contains("drag"))return;$("#dock").style.width=Math.min(innerWidth*.7,Math.max(340,innerWidth-e.clientX))+"px";render()};
+grip.onpointerup=()=>grip.classList.remove("drag");
+addEventListener("resize",render);
+$$("#tabs .tab").forEach(b=>b.onclick=()=>{$$("#tabs .tab").forEach(x=>x.classList.toggle("on",x===b));$$(".page").forEach(p=>p.classList.toggle("on",p.id==="p-"+b.dataset.p))});
+$$("#subtabs .sub").forEach(b=>b.onclick=()=>{$$("#subtabs .sub").forEach(x=>x.classList.toggle("on",x===b));$$(".sec").forEach(p=>p.classList.toggle("on",p.id==="s-"+b.dataset.s))});
+// ---- profile editing ----
+function colorField(root,key,fb){
+  root.innerHTML=`<div class="sw"><input type="color"></div><input type="text" maxlength="7"><button class="btn" type="button" title="Use theme color">&#8634;</button>`;
+  const sw=$(".sw",root),pk=$("input[type=color]",root),hx=$("input[type=text]",root),rs=$("button",root);
+  const show=()=>{const v=cur()[key],e=v||fb(cur());sw.style.background=e;pk.value=e;hx.value=e.toUpperCase();hx.classList.toggle("unset",!v)};
+  const set=v=>{cur()[key]=v;show();render();drawTabs();drawSel()};
+  pk.oninput=()=>set(pk.value.toUpperCase());hx.oninput=()=>{const t=hx.value[0]==="#"?hx.value:"#"+hx.value;if(/^#[0-9a-f]{6}$/i.test(t))set(t.toUpperCase())};rs.onclick=()=>set(null);root.refresh=show;return root}
+const F={accent:colorField($("#c-accent"),"accent",()=>"#8E9AAF"),fg:colorField($("#c-fg"),"fg",p=>theme(p).fg),bg:colorField($("#c-bg"),"bg",p=>theme(p).bg),cursor:colorField($("#c-cursor"),"cursor",p=>theme(p).cursor)};
+$("#themes").innerHTML=THEMES.map(t=>`<div class="theme" data-n="${t.name}" style="background:${t.bg};color:${t.fg}"><div style="font-family:ui-monospace,Menlo,monospace">Aa  ~/code $</div><div class="bars">${[1,2,3,4,5,6].map(i=>`<b style="background:${t.ansi[i]}"></b>`).join("")}</div>${t.name}</div>`).join("");
+$$(".theme").forEach(el=>el.onclick=()=>{const t=THEMES.find(x=>x.name===el.dataset.n);Object.assign(cur(),{theme:t.name,fg:t.fg,bg:t.bg,cursor:t.cursor});syncAll()});
+const bind=(s,k,cv=v=>v)=>$(s).oninput=e=>{cur()[k]=cv(e.target.value);render();if(k==="name"||k==="accent"){drawTabs();drawSel()}};
+bind("#f-name","name");bind("#f-command","command");bind("#f-cwd","cwd");bind("#f-font","font");bind("#f-size","size",v=>Math.min(72,Math.max(6,+v||14)));bind("#f-args","args",v=>v.split("\n").map(s=>s.trim()).filter(Boolean));
+function drawSel(){$("#profSel").innerHTML=profiles.map((p,i)=>`<option value="${i}" ${i===sel?"selected":""}>${p.name}${p.name===defaultName?"  (default)":""}</option>`).join("");$("#def").disabled=cur().name===defaultName;$("#up").disabled=sel===0;$("#down").disabled=sel===profiles.length-1;$("#del").disabled=profiles.length<2}
+$("#profSel").onchange=e=>{sel=+e.target.value;syncAll()};
+const uniq=b=>{let n=b,i=2;while(profiles.some(p=>p.name===n))n=b+" "+i++;return n};
+$("#add").onclick=()=>{profiles.push({...cur(),name:uniq("New Profile")});sel=profiles.length-1;syncAll()};
+$("#dup").onclick=()=>{profiles.splice(sel+1,0,{...cur(),name:uniq(cur().name+" copy")});tabs=tabs.map(i=>i>sel?i+1:i);sel++;syncAll()};
+$("#def").onclick=()=>{defaultName=cur().name;drawSel()};
+const swap=(a,b)=>{[profiles[a],profiles[b]]=[profiles[b],profiles[a]];tabs=tabs.map(i=>i===a?b:i===b?a:i);sel=b;syncAll()};
+$("#up").onclick=()=>swap(sel,sel-1);$("#down").onclick=()=>swap(sel,sel+1);
+$("#del").onclick=()=>{const d=sel;profiles.splice(d,1);tabs=tabs.filter(i=>i!==d).map(i=>i>d?i-1:i);if(!tabs.length)tabs=[0];active=Math.min(active,tabs.length-1);sel=Math.min(d,profiles.length-1);syncAll()};
+function syncAll(){const p=cur();$("#f-name").value=p.name;$("#f-command").value=p.command;$("#f-args").value=p.args.join("\n");$("#f-cwd").value=p.cwd;$("#f-font").value=p.font;$("#f-size").value=p.size;Object.values(F).forEach(f=>f.refresh());$$(".theme").forEach(el=>el.classList.toggle("on",el.dataset.n===p.theme));drawSel();drawTabs();render()}
+const KEYS=[["Command palette","&#8984;&#8679;P"],["New tab","&#8984;T"],["Split right / down","&#8984;D / &#8984;&#8679;D"],["Zoom pane","&#8984;&#8679;&#8629;"],["Find","&#8984;F"],["Settings","&#8984;,"]];
+$("#keys").innerHTML=KEYS.map(([a,k])=>`<div>${a}</div><div><kbd>${k}</kbd></div>`).join("");
+syncAll();
+</script></body></html>

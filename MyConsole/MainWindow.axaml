@@ -1,0 +1,100 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="MyConsole.MainWindow"
+        Width="980" Height="640"
+        MinWidth="420" MinHeight="240"
+        Background="#181818"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="40"
+        Icon="/Assets/icon.png"
+        Title="Lumen">
+    <Window.Styles>
+        <!-- Flat, Windows Terminal-style buttons used for "+", the profile arrow and the tab close buttons. -->
+        <Style Selector="Button.chrome">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#C8C8C8" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.chrome:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#3A3A3A" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+        <Style Selector="Button.chrome:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#4A4A4A" />
+        </Style>
+        <Style Selector="ListBox#LauncherList ListBoxItem">
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+    </Window.Styles>
+
+    <Grid x:Name="Root">
+        <DockPanel>
+            <Border x:Name="TabBar" DockPanel.Dock="Top" Height="40" Background="#181818">
+                <StackPanel x:Name="TabBarContent" Orientation="Horizontal" VerticalAlignment="Bottom">
+                    <StackPanel x:Name="Tabs" Orientation="Horizontal" />
+                    <Button x:Name="NewTabButton" Classes="chrome" Width="32" Height="28"
+                            Margin="4,0,0,5" FontSize="18" Content="+" ToolTip.Tip="New tab" />
+                    <Button x:Name="ProfilesButton" Classes="chrome" Width="28" Height="28"
+                            Margin="0,0,0,5" FontSize="12" Content="▾" ToolTip.Tip="Choose a profile" />
+                    <Button x:Name="SettingsButton" Classes="chrome" Width="28" Height="28"
+                            Margin="0,0,0,5" FontSize="14" Content="⚙" ToolTip.Tip="Settings" />
+                </StackPanel>
+            </Border>
+            <Grid x:Name="BodyGrid" ColumnDefinitions="*,Auto">
+                <Grid x:Name="TerminalHost" Background="#1E1E1E" />
+                <!-- Settings dock: sits beside the terminal so edits can be watched live. -->
+                <Border x:Name="SettingsDock" Grid.Column="1" IsVisible="False" Width="440" Background="#1E1E1E"
+                        BorderBrush="#333337" BorderThickness="1,0,0,0">
+                    <Grid>
+                        <ContentPresenter x:Name="SettingsHost" />
+                        <Border x:Name="DockGrip" HorizontalAlignment="Left" Width="6" Margin="-3,0,0,0" Background="Transparent"
+                                Cursor="SizeWestEast" />
+                    </Grid>
+                </Border>
+            </Grid>
+        </DockPanel>
+
+        <!-- Profile launcher: a floating search card, like a command palette. -->
+        <Grid x:Name="ProfileLauncher" IsVisible="False">
+            <Border x:Name="LauncherBackdrop" Background="#99000000" />
+            <Border Width="480" VerticalAlignment="Top" Margin="0,70,0,0" Padding="10"
+                    Background="#252526" BorderBrush="#3C3C3C" BorderThickness="1" CornerRadius="14"
+                    BoxShadow="0 16 48 0 #B0000000">
+                <StackPanel Spacing="8">
+                    <TextBox x:Name="LauncherSearch" PlaceholderText="Search profiles…" FontSize="14" Padding="10,8" />
+                    <ListBox x:Name="LauncherList" MaxHeight="340" Background="Transparent" />
+                    <TextBlock x:Name="LauncherHint" Margin="4,0,0,0" FontSize="11" Foreground="#808080"
+                               Text="↑ ↓ to move   ·   Enter to open   ·   Esc to close" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Find bar: top-right of the terminal, like a browser's. -->
+        <Border x:Name="FindBar" IsVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
+                Margin="0,48,18,0" Padding="8" CornerRadius="10"
+                Background="#252526" BorderBrush="#3C3C3C" BorderThickness="1" BoxShadow="0 8 24 0 #80000000">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBox x:Name="FindBox" Width="220" MinHeight="28" Padding="8,4" PlaceholderText="Find in terminal" />
+                <ToggleButton x:Name="FindCase" Width="30" Height="26" Padding="0" Content="Aa" FontSize="11" ToolTip.Tip="Match case" />
+                <ToggleButton x:Name="FindRegex" Width="30" Height="26" Padding="0" Content=".*" FontSize="11" ToolTip.Tip="Regular expression" />
+                <TextBlock x:Name="FindCount" Width="64" VerticalAlignment="Center" Foreground="#9A9A9A" FontSize="11.5"
+                           TextAlignment="Center" />
+                <Button x:Name="FindPrev" Classes="chrome" Width="26" Height="26" Content="▲" FontSize="10" ToolTip.Tip="Previous (Shift+Enter)" />
+                <Button x:Name="FindNext" Classes="chrome" Width="26" Height="26" Content="▼" FontSize="10" ToolTip.Tip="Next (Enter)" />
+                <Button x:Name="FindClose" Classes="chrome" Width="26" Height="26" Content="✕" FontSize="11" ToolTip.Tip="Close (Esc)" />
+            </StackPanel>
+        </Border>
+
+        <!-- Small toast for profile-file problems and reloads. -->
+        <Border x:Name="Notice" IsVisible="False" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                Margin="18" MaxWidth="520" Padding="14,10" CornerRadius="10"
+                Background="#2D2D30" BorderBrush="#4A4A4A" BorderThickness="1">
+            <TextBlock x:Name="NoticeText" TextWrapping="Wrap" FontSize="12.5" Foreground="#E6E6E6" />
+        </Border>
+    </Grid>
+</Window>
