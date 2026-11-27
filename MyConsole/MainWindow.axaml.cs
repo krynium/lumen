@@ -1294,7 +1294,9 @@ public partial class MainWindow : Window
         }
         var query = FindBox.Text ?? "";
         var (count, current) = terminal.Find(query, forward, restart, FindCase.IsChecked == true, FindRegex.IsChecked == true, preserveCurrent);
-        FindCount.Text = query.Length == 0 ? "" : count == 0 ? "No matches" : $"{current} of {count}";
+        FindCount.Text = terminal.FindError is not null ? "Regex error" : query.Length == 0 ? "" : count == 0 ? "No matches" : $"{current} of {count}";
+        ToolTip.SetTip(FindCount, terminal.FindError);
+        Avalonia.Automation.AutomationProperties.SetHelpText(FindBox, terminal.FindError ?? "");
     }
 
     private static string ZoomName(string key) => OperatingSystem.IsMacOS() ? "⌘" + key : "Ctrl+" + key;

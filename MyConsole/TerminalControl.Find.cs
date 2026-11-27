@@ -23,7 +23,7 @@ namespace MyConsole;
 
 public sealed partial class TerminalControl
 {
-    // ---- find ----
+    internal string? FindError { get; private set; }
 
     private static string LineText(ScreenBuffer buf, int line, List<int>? columns = null)
     {
@@ -51,10 +51,11 @@ public sealed partial class TerminalControl
         {
             var list = new List<(int Line, int Col, int Len)>();
             Regex? pattern = null;
+            FindError = null;
             if (regex)
             {
                 try { pattern = new Regex(query, matchCase ? RegexOptions.None : RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200)); }
-                catch (ArgumentException) { }                       // half-typed pattern: no matches until it is valid
+                catch (ArgumentException e) { FindError = e.Message; }
             }
             var comparison = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
             lock (emu.SyncRoot)
@@ -78,7 +79,7 @@ public sealed partial class TerminalControl
                             foreach (Match m in pattern.Matches(text))
                                 if (m.Length > 0) AddMatch(m.Index, m.Length);
                         }
-                        catch (RegexMatchTimeoutException) { break; }
+                        catch (RegexMatchTimeoutException) { list.Clear(); FindError = "The expression took too long to evaluate."; break; }
                         continue;
                     }
                     for (var i = text.IndexOf(query, comparison); i >= 0; i = text.IndexOf(query, i + query.Length, comparison))
@@ -102,6 +103,7 @@ public sealed partial class TerminalControl
 
     public void ClearFind()
     {
+        FindError = null;
         if (_matchesByLine is null && _matchList.Count == 0) return;
         _matchesByLine = null;
         _matchList = [];
