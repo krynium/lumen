@@ -163,6 +163,7 @@ public sealed class PaneContainer : Border
             grid.RowDefinitions[0].Height = new GridLength(share, GridUnitType.Star);
             grid.RowDefinitions[2].Height = new GridLength(1 - share, GridUnitType.Star);
         }
+        grid.SizeChanged += (_, _) => SetSplitMinimum(grid);
         var splitter = new GridSplitter
         {
             Background = new SolidColorBrush(Color.Parse("#2A2A2C")),
@@ -175,6 +176,14 @@ public sealed class PaneContainer : Border
 
         Place(splitter, grid, sideBySide, 1);
         return grid;
+    }
+
+    private static void SetSplitMinimum(Grid grid)
+    {
+        if (grid.ColumnDefinitions.Count == 3)
+            grid.ColumnDefinitions[0].MinWidth = grid.ColumnDefinitions[2].MinWidth = Math.Clamp((grid.Bounds.Width - SplitterSize) / 2, 0, 80);
+        if (grid.RowDefinitions.Count == 3)
+            grid.RowDefinitions[0].MinHeight = grid.RowDefinitions[2].MinHeight = Math.Clamp((grid.Bounds.Height - SplitterSize) / 2, 0, 48);
     }
 
     private static void Place(Control c, Grid g, bool sideBySide, int index)
@@ -274,6 +283,7 @@ public sealed class PaneContainer : Border
             foreach (var c in hidden) c.IsVisible = true;
             grid.ColumnDefinitions = columns is null ? new ColumnDefinitions() : ColumnDefinitions.Parse(columns);
             grid.RowDefinitions = rows is null ? new RowDefinitions() : RowDefinitions.Parse(rows);
+            SetSplitMinimum(grid);
         }
         _zoomUndo.Clear();
         UpdateDimming();
