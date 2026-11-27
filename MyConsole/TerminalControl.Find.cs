@@ -25,16 +25,20 @@ public sealed partial class TerminalControl
 {
     // ---- find ----
 
-    private static string LineText(ScreenBuffer buf, int line)
+    private static string LineText(ScreenBuffer buf, int line, List<int>? columns = null)
     {
-        var chars = new char[buf.Cols];
+        var text = new System.Text.StringBuilder(buf.Cols);
+        columns?.Clear();
         for (var c = 0; c < buf.Cols; c++)
         {
             var cell = buf.CellAtLine(line, c);
-            var r = cell.Attrs.HasFlag(CellAttrs.Continuation) ? ' ' : cell.Char.Value;
-            chars[c] = r is > 0 and < 0x10000 ? (char)r : '?';      // one char per cell keeps columns and indexes aligned
+            if (cell.Attrs.HasFlag(CellAttrs.Continuation)) continue;
+            var start = text.Length;
+            if (cell.Grapheme is null && cell.Char.IsBmp) text.Append((char)cell.Char.Value);
+            else text.Append(cell.Text);
+            if (columns is not null) for (var i = start; i < text.Length; i++) columns.Add(c);
         }
-        return new string(chars);
+        return text.ToString();
     }
 
     /// <summary>Searches the whole history (case-insensitive) and jumps to a match. Returns the number of matches and the current one.</summary>
@@ -56,21 +60,29 @@ public sealed partial class TerminalControl
             lock (emu.SyncRoot)
             {
                 var buf = emu.Buffer;
+                var columns = new List<int>(buf.Cols);
                 for (var line = 0; line < buf.ScrollbackCount + buf.Rows && (!regex || pattern is not null); line++)
                 {
-                    var text = LineText(buf, line);
+                    var text = LineText(buf, line, columns);
+                    void AddMatch(int index, int length)
+                    {
+                        var first = columns[index];
+                        var last = columns[index + length - 1];
+                        var width = buf.CellAtLine(line, last).Attrs.HasFlag(CellAttrs.Wide) ? 2 : 1;
+                        list.Add((line, first, last + width - first));
+                    }
                     if (pattern is not null)
                     {
                         try
                         {
                             foreach (Match m in pattern.Matches(text))
-                                if (m.Length > 0) list.Add((line, m.Index, m.Length));
+                                if (m.Length > 0) AddMatch(m.Index, m.Length);
                         }
                         catch (RegexMatchTimeoutException) { break; }
                         continue;
                     }
                     for (var i = text.IndexOf(query, comparison); i >= 0; i = text.IndexOf(query, i + query.Length, comparison))
-                        list.Add((line, i, query.Length));
+                        AddMatch(i, query.Length);
                 }
             }
             var previous = preserveCurrent && _matchIndex >= 0 && _matchIndex < _matchList.Count ? list.IndexOf(_matchList[_matchIndex]) : -1;

@@ -31,7 +31,11 @@ public sealed partial class TerminalControl
         lock (emu.SyncRoot)
         {
             if (emu.LinkUrl(emu.Buffer.CellAtLine(line, col).Link) is { } explicitLink) return TerminalLink.Web(explicitLink);
-            text = LineText(emu.Buffer, line);
+            var columns = new List<int>(emu.Buffer.Cols);
+            text = LineText(emu.Buffer, line, columns);
+            if (emu.Buffer.CellAtLine(line, col).Attrs.HasFlag(CellAttrs.Continuation)) col--;
+            col = columns.IndexOf(col);
+            if (col < 0) return null;
         }
         foreach (Match m in UrlPattern.Matches(text))
             if (col >= m.Index && col < m.Index + m.Length)
