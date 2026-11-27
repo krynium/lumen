@@ -1257,10 +1257,10 @@ public partial class MainWindow : Window
         FindNext.Click += (_, _) => RunFind(forward: true, restart: false);
         FindPrev.Click += (_, _) => RunFind(forward: false, restart: false);
         FindClose.Click += (_, _) => CloseFind();
-        FindBox.AddHandler(KeyDownEvent, (_, e) =>
+        FindBar.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.Escape) { CloseFind(); e.Handled = true; }
-            else if (e.Key == Key.Enter) { RunFind(forward: !e.KeyModifiers.HasFlag(KeyModifiers.Shift), restart: false); e.Handled = true; }
+            else if (e.Key == Key.Enter && FindBox.IsKeyboardFocusWithin) { RunFind(forward: !e.KeyModifiers.HasFlag(KeyModifiers.Shift), restart: false); e.Handled = true; }
         }, RoutingStrategies.Tunnel);
     }
 
