@@ -35,6 +35,7 @@
     <Grid x:Name="Root">
         <DockPanel>
             <Border x:Name="TabBar" DockPanel.Dock="Top" Height="40" Background="#181818">
+                <Border x:Name="TabStripArea" ClipToBounds="True">
                 <StackPanel x:Name="TabBarContent" Orientation="Horizontal" VerticalAlignment="Bottom">
                     <StackPanel x:Name="Tabs" Orientation="Horizontal" />
                     <Button x:Name="NewTabButton" Classes="chrome" Width="32" Height="28"
@@ -44,6 +45,7 @@
                     <Button x:Name="SettingsButton" Classes="chrome" Width="28" Height="28"
                             Margin="0,0,0,5" FontSize="14" Content="⚙" ToolTip.Tip="Settings" />
                 </StackPanel>
+                </Border>
             </Border>
             <Grid x:Name="BodyGrid" ColumnDefinitions="*,Auto">
                 <Grid x:Name="TerminalHost" Background="#1E1E1E" />

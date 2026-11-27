@@ -103,7 +103,11 @@ public partial class MainWindow : Window
         SettingsButton.Click += (_, _) => OpenSettings();
         ProfilesButton.Click += (_, _) => OpenLauncher();
         TabBar.PointerPressed += OnTabBarPointerPressed;
-        TabBar.SizeChanged += (_, _) => UpdateTabWidths();
+        void ReserveWindowControls() => TabStripArea.Margin = new Thickness(0, 0,
+            OperatingSystem.IsWindows() && WindowState != WindowState.FullScreen ? 192 : 0, 0);
+        ReserveWindowControls();
+        PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) ReserveWindowControls(); };
+        TabStripArea.SizeChanged += (_, _) => UpdateTabWidths();
         AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
 
         SetUpLauncher();
@@ -505,7 +509,7 @@ public partial class MainWindow : Window
     {
         if (_tabs.Count == 0) return;
         var buttons = NewTabButton.Width + NewTabButton.Margin.Left + ProfilesButton.Width + SettingsButton.Width;
-        var available = TabBar.Bounds.Width - TabBarContent.Margin.Left - buttons - 12;
+        var available = TabStripArea.Bounds.Width - TabBarContent.Margin.Left - buttons - 12;
         var width = Math.Clamp(available / _tabs.Count, TabMinWidth, TabMaxWidth);
         foreach (var t in _tabs) t.Header.Width = width - 2;
     }
