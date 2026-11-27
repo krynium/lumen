@@ -21,11 +21,11 @@ public class PtyTests
 
     private static bool Windows => OperatingSystem.IsWindows();
 
-    private static IPty Shell(string unix, string windows, int cols = 80, int rows = 24) =>
+    private static IPty Shell(string unix, string windows, int cols = 80, int rows = 24, IReadOnlyDictionary<string, string>? env = null) =>
         IPty.Start(Windows
             ? new PtyOptions(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windows], cols, rows)
-            : new PtyOptions("/bin/sh", ["-c", unix], cols, rows));
+                ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windows], cols, rows, env)
+            : new PtyOptions("/bin/sh", ["-c", unix], cols, rows, env));
 
     [Fact]
     public void Output_arrives()
@@ -37,10 +37,20 @@ public class PtyTests
     [Fact]
     public void Short_lived_child_preserves_output_for_a_late_reader()
     {
-        using var pty = Shell("printf final-output", "[Console]::Write('final-output')");
-        // The child can finish before the app schedules its reader.
-        if (!Windows) Assert.True(pty.ExitCode.Wait(5000));
-        Assert.Contains("final-output", ReadAll(pty));
+        var ready = Path.Combine(Path.GetTempPath(), $"lumen-pty-{Guid.NewGuid():N}");
+        try
+        {
+            using var pty = Shell(
+                "printf final-output; : > \"$LUMEN_PTY_READY\"",
+                "[Console]::Write('final-output'); [IO.File]::WriteAllText($env:LUMEN_PTY_READY, '')",
+                env: new Dictionary<string, string> { ["LUMEN_PTY_READY"] = ready });
+            // Start reading only after the final write. A terminal driver can keep a child in
+            // exit until output drains, so process exit cannot be the synchronization signal.
+            Assert.True(SpinWait.SpinUntil(() => File.Exists(ready), 5000));
+            Assert.Contains("final-output", ReadAll(pty));
+            Assert.True(pty.ExitCode.Wait(5000));
+        }
+        finally { File.Delete(ready); }
     }
 
     [Fact]

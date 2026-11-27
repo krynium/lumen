@@ -163,7 +163,7 @@ public sealed unsafe class UnixPty : IPty
             }
             var sig = status & 0x7f;
             _exit.TrySetResult(sig == 0 ? (status >> 8) & 0xff : 128 + sig);
-            // ExitCode is independent of reading. The reader gets EOF after all queued bytes.
+            // Release our slave reference once the reader has received the queued output.
             while (Native.tcdrain(_slaveFd) < 0 && Marshal.GetLastPInvokeError() == Native.EINTR) { }
         }
         finally { Native.close(_slaveFd); }
