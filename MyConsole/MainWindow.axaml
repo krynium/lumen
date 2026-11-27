@@ -93,15 +93,15 @@
         <!-- Profile launcher: a floating search card, like a command palette. -->
         <Grid x:Name="ProfileLauncher" IsVisible="False">
             <Border x:Name="LauncherBackdrop" Background="#99000000" />
-            <Border Width="480" VerticalAlignment="Top" Margin="0,70,0,0" Padding="10"
+            <Border MaxWidth="480" VerticalAlignment="Top" Margin="12,48,12,12" Padding="10"
                     Background="#252526" BorderBrush="#3C3C3C" BorderThickness="1" CornerRadius="14"
                     BoxShadow="0 16 48 0 #B0000000">
-                <StackPanel Spacing="8">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
                     <TextBox x:Name="LauncherSearch" PlaceholderText="Search profiles…" FontSize="14" Padding="10,8" />
-                    <ListBox x:Name="LauncherList" MaxHeight="340" Background="Transparent" />
-                    <TextBlock x:Name="LauncherHint" Margin="4,0,0,0" FontSize="11" Foreground="#808080"
+                    <ListBox Grid.Row="1" x:Name="LauncherList" MaxHeight="340" Background="Transparent" />
+                    <TextBlock Grid.Row="2" x:Name="LauncherHint" Margin="4,0,0,0" FontSize="11" Foreground="#808080"
                                Text="↑ ↓ to move   ·   Enter to open   ·   Esc to close" />
-                </StackPanel>
+                </Grid>
             </Border>
         </Grid>
 

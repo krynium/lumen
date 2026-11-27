@@ -35,12 +35,18 @@ public sealed class CommandPalette : Grid
         Children.Add(backdrop);
 
         _list.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<PaletteItem>((item, _) => Row(item), supportsRecycling: false);
+        var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 8 };
+        Grid.SetRow(_list, 1);
+        Grid.SetRow(_hint, 2);
+        layout.Children.Add(_search);
+        layout.Children.Add(_list);
+        layout.Children.Add(_hint);
         Children.Add(new Border
         {
-            Width = 560, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 70, 0, 0), Padding = new Thickness(10),
+            MaxWidth = 560, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 48, 12, 12), Padding = new Thickness(10),
             Background = new SolidColorBrush(Color.Parse("#252526")), BorderBrush = new SolidColorBrush(Color.Parse("#3C3C3C")),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), BoxShadow = BoxShadows.Parse("0 16 48 0 #B0000000"),
-            Child = new StackPanel { Spacing = 8, Children = { _search, _list, _hint } },
+            Child = layout,
         });
 
         _search.TextChanged += (_, _) => Refresh();
