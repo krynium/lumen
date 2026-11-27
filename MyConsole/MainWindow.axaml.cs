@@ -72,6 +72,9 @@ public partial class MainWindow : Window
     {
         _sessions = sessions;
         InitializeComponent();
+        if (OperatingSystem.IsWindows())
+            Avalonia.Controls.Chrome.WindowDrawnDecorations.SetTitleBarDecorations(this,
+                Avalonia.Controls.Chrome.TitleBarDecorations.All & ~Avalonia.Controls.Chrome.TitleBarDecorations.Title);
 
         _store = new ProfileStore(profilesPath ?? ProfileStore.DefaultPath, () => ShellDetector.Detect(ShellEnvironment.Current()));
         _settings = AppSettings.Load(_store.FilePath);
