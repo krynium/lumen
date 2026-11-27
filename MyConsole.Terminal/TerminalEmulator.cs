@@ -100,7 +100,7 @@ public sealed class TerminalEmulator : ITerminalHandler
         FlushResponses();
     }
 
-    public void Resize(int cols, int rows)
+    public void Resize(int cols, int rows, (int Line, int Col)[]? anchors = null)
     {
         lock (SyncRoot) Buffer.Resize(cols, rows, (first, last) =>
         {
@@ -112,7 +112,7 @@ public sealed class TerminalEmulator : ITerminalHandler
                 if (mark.OutputStartLine is { } start) mark.OutputStartLine = first(start);
             }
             for (var i = 0; i < _images.Count; i++) _images[i] = _images[i] with { Line = first(_images[i].Line) };
-        });
+        }, anchors);
     }
 
     private void FlushResponses()

@@ -81,10 +81,10 @@ public sealed class TerminalSession
         }
     }
 
-    internal void Resize(int cols, int rows)
+    internal void Resize(int cols, int rows, (int Line, int Col)[]? anchors)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
-        Emulator.Resize(cols, rows);
+        Emulator.Resize(cols, rows, anchors);
         _pty.Resize(cols, rows);
     }
 

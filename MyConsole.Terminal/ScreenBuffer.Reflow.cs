@@ -43,7 +43,8 @@ public sealed partial class ScreenBuffer
     public void Resize(int cols, int rows) => Resize(cols, rows, null);
 
     // Maps old physical row boundaries for prompt marks and images while rebuilding the primary grid.
-    internal void Resize(int cols, int rows, Action<Func<long, long>, Func<long, long>>? remap)
+    internal void Resize(int cols, int rows, Action<Func<long, long>, Func<long, long>>? remap,
+        (int Line, int Col)[]? anchors = null)
     {
         cols = Math.Max(1, cols);
         rows = Math.Max(1, rows);
@@ -76,6 +77,17 @@ public sealed partial class ScreenBuffer
         }
         (int, int, bool) Position() => (output.Count - 1, Math.Min(col, cols - 1), col == cols);
 
+        var oldAnchors = anchors?.ToArray() ?? [];
+        void MapCell(int line, int column, bool end = false)
+        {
+            for (int a = 0; a < oldAnchors.Length; a++)
+            {
+                var old = oldAnchors[a];
+                if (old.Line == line && (old.Col == column || end && old.Col >= column))
+                    anchors![a] = (output.Count - 1, Math.Min(cols - 1, col + old.Col - column));
+            }
+        }
+
         var continued = false;
         var usedRows = 0;
         for (var i = 0; i < source.Length; i++)
@@ -93,6 +105,7 @@ public sealed partial class ScreenBuffer
                 var cell = row[c];
                 var wide = cell.Attrs.HasFlag(CellAttrs.Wide);
                 if (col == cols || (wide && col == cols - 1 && cols > 1)) ContinueLine();
+                if (oldAnchors.Length > 0) MapCell(i, c);
                 if (c == 0) firstRow[i] = output.Count - 1;
                 if (i == cursorLine && c == cursorOffset) cursor = Position();
                 if (i == savedLine && c == savedOffset) saved = Position();
@@ -106,6 +119,7 @@ public sealed partial class ScreenBuffer
                     if (c + 1 < length && row[c + 1].Attrs.HasFlag(CellAttrs.Continuation))
                     {
                         c++;
+                        if (oldAnchors.Length > 0) MapCell(i, c);
                         if (i == cursorLine && c == cursorOffset) cursor = Position();
                         if (i == savedLine && c == savedOffset) saved = Position();
                     }
@@ -114,6 +128,7 @@ public sealed partial class ScreenBuffer
             }
             if (i == cursorLine && length == cursorOffset) cursor = Position();
             if (i == savedLine && length == savedOffset) saved = Position();
+            if (oldAnchors.Length > 0) MapCell(i, length, end: true);
             lastRow[i] = output.Count - 1;
             if (i <= cursorLine || i < oldHistory || length > 0 || continued) usedRows = output.Count;
         }
@@ -132,6 +147,9 @@ public sealed partial class ScreenBuffer
         remap?.Invoke(line => Map(line, firstRow), line => Map(line, lastRow));
 
         var altDrop = IsAlternate ? Math.Max(0, CursorRow - rows + 1) : 0;
+        if (IsAlternate)
+            for (int a = 0; a < oldAnchors.Length; a++)
+                anchors![a] = (top + Math.Clamp(oldAnchors[a].Line - oldHistory - altDrop, 0, rows - 1), Math.Clamp(oldAnchors[a].Col, 0, cols - 1));
         _alternate = Reshape(_alternate, altDrop, cols, rows);
         _grid = IsAlternate ? _alternate : _primary;
         _primaryCursor = (Math.Clamp(cursor.Row - top, 0, rows - 1), cursor.Col, cursor.Pending);

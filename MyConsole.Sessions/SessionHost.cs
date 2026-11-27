@@ -120,7 +120,7 @@ public sealed class SessionAttachment : IDisposable
     public Terminal.TerminalEmulator Emulator => Session.Emulator;
 
     public void Send(byte[] bytes) { lock (_gate) { if (!_released) Session.Send(bytes); } }
-    public void Resize(int cols, int rows) { lock (_gate) { if (!_released) Session.Resize(cols, rows); } }
+    public void Resize(int cols, int rows, (int Line, int Col)[]? anchors = null) { lock (_gate) { if (!_released) Session.Resize(cols, rows, anchors); } }
 
     internal void Invalidate() { lock (_gate) _released = true; }
     public void Dispose() => Release(terminate: false);

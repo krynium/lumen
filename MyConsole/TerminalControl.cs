@@ -348,9 +348,22 @@ public sealed partial class TerminalControl : Control
         if (cols != _cols || rows != _rows)
         {
             _cols = cols; _rows = rows;
-            _session?.Resize(cols, rows);
-            _viewOffset = 0;
-            _selStart = _selEnd = null;
+            if (_session is { } session)
+            {
+                var buffer = session.Emulator.Buffer;
+                (int Line, int Col)[]? points = _viewOffset > 0 || _selStart.HasValue || _dragAnchor.HasValue
+                    ? [(Math.Max(0, buffer.ScrollbackCount - _viewOffset), 0), _selStart ?? default, _selEnd ?? default, _dragAnchor ?? default] : null;
+                session.Resize(cols, rows, points);
+                _lastSb = buffer.ScrollbackCount;
+                if (points is not null)
+                {
+                    if (_viewOffset > 0) _viewOffset = Math.Clamp(_lastSb - points[0].Line, 0, _lastSb);
+                    int last = _lastSb + rows - 1;
+                    if (_selStart.HasValue) _selStart = (Math.Min(last, points[1].Line), points[1].Col);
+                    if (_selEnd.HasValue) _selEnd = (Math.Min(last, points[2].Line), points[2].Col);
+                    if (_dragAnchor.HasValue) _dragAnchor = (Math.Min(last, points[3].Line), points[3].Col);
+                }
+            }
             ClearFind();
             Repaint();
         }
