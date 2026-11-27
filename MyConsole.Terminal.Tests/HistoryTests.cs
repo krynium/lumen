@@ -12,6 +12,7 @@ public class HistoryTests
     [InlineData("hello world")]
     [InlineData("before 界🚀 after")]
     [InlineData("1234界1234界")]
+    [InlineData("cafe\u0301 👩‍💻 🇦🇺")]
     [InlineData("word    word  ")]
     [InlineData("first\r\n\r\nsecond line with wrapping\r\nlast")]
     public void Reflow_preserves_text_spaces_and_hard_breaks(string text)
@@ -26,6 +27,33 @@ public class HistoryTests
         }
         Feed(emu, "!");
         Assert.Equal(expected + "!", History(emu.Buffer));
+    }
+
+    [Fact]
+    public void Graphemes_split_across_output_reads_keep_their_text_and_cell_width()
+    {
+        const string text = "cafe\u0301 👩‍💻 🇦🇺";
+        var emu = new TerminalEmulator(24, 3);
+        foreach (var rune in text.EnumerateRunes()) Feed(emu, rune.ToString());
+
+        Assert.Equal(text, History(emu.Buffer));
+        Assert.Equal(10, emu.Buffer.CursorCol);
+    }
+
+    [Fact]
+    public void Reflow_keeps_both_selection_endpoints_on_the_same_text()
+    {
+        var emu = new TerminalEmulator(8, 2);
+        Feed(emu, "0123456789abcdef\r\nsecond\r\nthird");
+        (int Line, int Col)[] selection = [(0, 5), (1, 3)];
+
+        foreach (var width in new[] { 19, 3, 8 })
+        {
+            emu.Resize(width, 2, selection);
+            var (first, startCol) = selection[0];
+            var (last, endCol) = selection[1];
+            Assert.Equal("56789ab", emu.Buffer.ReadText(first, last, startCol, endCol));
+        }
     }
 
     [Fact]

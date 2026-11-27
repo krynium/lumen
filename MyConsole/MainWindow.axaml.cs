@@ -210,6 +210,7 @@ public partial class MainWindow : Window
             tab.Title = string.IsNullOrWhiteSpace(title) ? tab.Profile?.Name ?? "" : title;
             tab.Label.Text = tab.Title;
             if (tab == _active) Title = tab.Title;
+            RefreshTabChrome();
         };
         terminal.GridResized += () => QueueFindRefresh(terminal);
         terminal.OutputReceived += () =>
@@ -439,7 +440,7 @@ public partial class MainWindow : Window
         Grid.SetColumn(SettingsDock, stacked ? 0 : 1);
         Grid.SetRow(SettingsDock, stacked ? 1 : 0);
         SettingsDock.Width = stacked ? double.NaN : Math.Clamp(_preferredDockWidth, 340, Math.Max(340, size.Width * 0.70));
-        SettingsDock.Height = stacked ? Math.Min(_preferredDockHeight, Math.Max(0, size.Height * 0.72)) : double.NaN;
+        SettingsDock.Height = stacked ? Math.Min(_preferredDockHeight, Math.Clamp(size.Height - 64, 0, size.Height * 0.72)) : double.NaN;
         SettingsDock.BorderThickness = stacked ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
         DockGrip.HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         DockGrip.VerticalAlignment = stacked ? VerticalAlignment.Top : VerticalAlignment.Stretch;
@@ -1298,7 +1299,7 @@ public partial class MainWindow : Window
         {
             var width = Math.Clamp(TerminalArea.Bounds.Width - 24, 1, 480);
             FindBar.Width = width;
-            bool stacked = width < 435;
+            bool stacked = width < 345;
             Grid.SetColumnSpan(FindBox, stacked ? 2 : 1);
             Grid.SetColumn(FindTools, stacked ? 0 : 1);
             Grid.SetColumnSpan(FindTools, stacked ? 2 : 1);

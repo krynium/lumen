@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MyConsole.Sessions;
@@ -90,6 +92,49 @@ public class SessionTests
                 }
             }
             finally { panes.CloseAll(); window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Settings_keeps_the_terminal_visible_when_resizing_to_the_minimum_window()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        await ui.Dispatch(() =>
+        {
+            using var host = new SessionHost();
+            using var dir = new TemporaryConfig();
+            var profiles = Path.Combine(dir.Path, "profiles.json");
+            File.WriteAllText(profiles, ProfileFile.Serialize(new ProfileSet([Shell], Shell.Name)));
+            var window = new MainWindow(host, restore: false, profilesPath: profiles);
+            try
+            {
+                window.Show();
+                window.FindControl<Button>("SettingsButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var dock = window.FindControl<Border>("SettingsDock")!;
+                var terminal = window.FindControl<Grid>("TerminalArea")!;
+                if (OperatingSystem.IsWindows())
+                    window.KeyPress(Key.F, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.F, null);
+
+                foreach (var (width, height, stacked) in new[] { (710, 420, false), (420, 240, true), (980, 600, false) })
+                {
+                    window.Width = width;
+                    window.Height = height;
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    Assert.True(dock.IsVisible);
+                    Assert.Equal(stacked ? 1 : 0, Grid.GetRow(dock));
+                    Assert.True(terminal.Bounds.Width > 0 && terminal.Bounds.Height > 0);
+                    if (OperatingSystem.IsWindows())
+                    {
+                        var close = window.FindControl<Button>("FindClose")!;
+                        Assert.True(close.IsEffectivelyVisible);
+                        var point = close.TranslatePoint(default, terminal)!.Value;
+                        Assert.InRange(point.X, 0, terminal.Bounds.Width - close.Bounds.Width);
+                        Assert.InRange(point.Y, 0, terminal.Bounds.Height - close.Bounds.Height);
+                    }
+                }
+            }
+            finally { window.Close(); }
         }, CancellationToken.None);
     }
 
