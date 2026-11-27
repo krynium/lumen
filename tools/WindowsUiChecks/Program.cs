@@ -17,6 +17,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--echo"]) { LatencyBenchmark.Echo(); return; }
+        if (args is [var mode, var report] && mode is "--latency" or "--window-latency")
+        { LatencyBenchmark.Run(report, mode == "--window-latency"); return; }
         var output = Directory.CreateDirectory(args[0]);
         AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().SetupWithoutStarting();
         using var sessions = new SessionHost();
