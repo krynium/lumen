@@ -89,16 +89,19 @@
         <Border x:Name="FindBar" IsVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
                 Margin="0,48,18,0" Padding="8" CornerRadius="10"
                 Background="#252526" BorderBrush="#3C3C3C" BorderThickness="1" BoxShadow="0 8 24 0 #80000000">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <TextBox x:Name="FindBox" Width="220" MinHeight="28" Padding="8,4" PlaceholderText="Find in terminal" />
-                <ToggleButton x:Name="FindCase" Width="30" Height="26" Padding="0" Content="Aa" FontSize="11" ToolTip.Tip="Match case" />
-                <ToggleButton x:Name="FindRegex" Width="30" Height="26" Padding="0" Content=".*" FontSize="11" ToolTip.Tip="Regular expression" />
-                <TextBlock x:Name="FindCount" Width="64" VerticalAlignment="Center" Foreground="#9A9A9A" FontSize="11.5"
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                <TextBox x:Name="FindBox" MinWidth="0" MinHeight="28" Padding="8,4" PlaceholderText="Find in terminal" />
+                <WrapPanel x:Name="FindTools" Grid.Column="1" HorizontalAlignment="Right">
+                    <WrapPanel.Styles><Style Selector=":is(Control).findTool"><Setter Property="Margin" Value="3,0" /></Style></WrapPanel.Styles>
+                <ToggleButton Classes="findTool" x:Name="FindCase" Width="30" Height="26" Padding="0" Content="Aa" FontSize="11" ToolTip.Tip="Match case" />
+                <ToggleButton Classes="findTool" x:Name="FindRegex" Width="30" Height="26" Padding="0" Content=".*" FontSize="11" ToolTip.Tip="Regular expression" />
+                <TextBlock Classes="findTool" x:Name="FindCount" Width="64" VerticalAlignment="Center" Foreground="#9A9A9A" FontSize="11.5"
                            TextAlignment="Center" />
-                <Button x:Name="FindPrev" Classes="chrome" Width="26" Height="26" Content="▲" FontSize="10" ToolTip.Tip="Previous (Shift+Enter)" />
-                <Button x:Name="FindNext" Classes="chrome" Width="26" Height="26" Content="▼" FontSize="10" ToolTip.Tip="Next (Enter)" />
-                <Button x:Name="FindClose" Classes="chrome" Width="26" Height="26" Content="✕" FontSize="11" ToolTip.Tip="Close (Esc)" />
-            </StackPanel>
+                <Button x:Name="FindPrev" Classes="chrome findTool" Width="26" Height="26" Content="▲" FontSize="10" ToolTip.Tip="Previous (Shift+Enter)" />
+                <Button x:Name="FindNext" Classes="chrome findTool" Width="26" Height="26" Content="▼" FontSize="10" ToolTip.Tip="Next (Enter)" />
+                <Button x:Name="FindClose" Classes="chrome findTool" Width="26" Height="26" Content="✕" FontSize="11" ToolTip.Tip="Close (Esc)" />
+                </WrapPanel>
+            </Grid>
         </Border>
 
         <!-- Small toast for profile-file problems and reloads. -->

@@ -1221,6 +1221,18 @@ public partial class MainWindow : Window
 
     private void SetUpFindBar()
     {
+        void FitFind()
+        {
+            var width = Math.Clamp(Root.Bounds.Width - 24, 1, 480);
+            FindBar.Width = width;
+            bool stacked = width < 435;
+            Grid.SetColumnSpan(FindBox, stacked ? 2 : 1);
+            Grid.SetColumn(FindTools, stacked ? 0 : 1);
+            Grid.SetColumnSpan(FindTools, stacked ? 2 : 1);
+            Grid.SetRow(FindTools, stacked ? 1 : 0);
+        }
+        Root.SizeChanged += (_, _) => FitFind();
+        FitFind();
         FindBox.TextChanged += (_, _) => RunFind(forward: true, restart: true);
         FindCase.IsCheckedChanged += (_, _) => RunFind(forward: true, restart: true);
         FindRegex.IsCheckedChanged += (_, _) => RunFind(forward: true, restart: true);
