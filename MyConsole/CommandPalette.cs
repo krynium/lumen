@@ -50,7 +50,7 @@ public sealed class CommandPalette : Grid
         });
 
         _search.TextChanged += (_, _) => Refresh();
-        _search.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
         _list.PointerReleased += (_, e) =>
         {
             if ((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext is PaletteItem item) Run(item);
@@ -111,7 +111,8 @@ public sealed class CommandPalette : Grid
         if (_onAnswer is not null) return;
         var shown = PaletteFilter.Apply(_items, _search.Text);
         _list.ItemsSource = shown;
-        if (shown.Count > 0) _list.SelectedIndex = 0;
+        _list.SelectedIndex = shown.Count > 0 ? 0 : -1;
+        _hint.Text = shown.Count == 0 ? "No matching commands · Esc to close" : "↑ ↓ to move   ·   Enter to run   ·   Esc to close";
     }
 
     private void Run(PaletteItem item)
