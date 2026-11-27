@@ -688,6 +688,7 @@ public partial class MainWindow : Window
         var items = FilterProfiles(LauncherSearch.Text ?? "");
         LauncherList.ItemsSource = items;
         LauncherList.SelectedIndex = items.Count > 0 ? 0 : -1;
+        LauncherHint.Text = items.Count == 0 ? "No matching profiles · Esc to close" : "↑ ↓ to move   ·   Enter to open   ·   Esc to close";
     }
 
     private List<Profile> FilterProfiles(string query)
@@ -701,7 +702,7 @@ public partial class MainWindow : Window
         if (query.Length == 0) return ordered;
 
         return ordered
-            .Select(p => (p, score: Math.Max(Score(query, p.Name) ?? -1, (Score(query, p.Command) ?? -1) / 2)))
+            .Select(p => (p, score: Math.Max(Score(query, p.Name) ?? -1, (Score(query, p.Command) / 2 ?? -1))))
             .Where(x => x.score >= 0)
             .OrderByDescending(x => x.score)                // stable: ties keep the recent/file order
             .Select(x => x.p).ToList();
