@@ -177,12 +177,7 @@ public sealed partial class TerminalControl
     private void DrawText(DrawingContext ctx)
     {
         var emu = _session?.Emulator ?? _preview;
-        if (emu is null)
-        {
-            if (_startError is not null)
-                ctx.DrawText(Format(_startError, TypefaceFor(false, false), BrushFor(Color.Parse("#F14C4C"))), new Point(16, 16));
-            return;
-        }
+        if (emu is null) return;
 
         if (EnsureFrame() is not { } prepared) return;
         foreach (var (rect, color) in prepared.Fills) ctx.FillRectangle(BrushFor(color), rect);

@@ -56,7 +56,7 @@ public sealed partial class TerminalControl : Control
     private Color? _cursorColor;
     private FontFamily _font = new(FallbackFonts);
     private double _fontSize = Profile.DefaultFontSize;
-    private string? _startError;
+    private ScrollViewer? _startError;
     private readonly BackgroundLayer _layer = new();
     private int _viewOffset, _lastSb;                       // lines scrolled back from the live screen
     private double _wheelAcc;
@@ -337,6 +337,7 @@ public sealed partial class TerminalControl : Control
         var size = base.ArrangeOverride(finalSize);
         foreach (var layer in new Control[] { _animation, _text, _above }) { layer.Measure(finalSize); layer.Arrange(new Rect(finalSize)); }
         _frameDirty = true;
+        if (_startError is not null) { _startError.Measure(finalSize); _startError.Arrange(new Rect(finalSize)); }
         if (_preview is not null) return size;
         // Count whole device pixels so an exactly fitting row survives fractional display scales.
         var width = (int)Math.Round((finalSize.Width - 2 * PadX) * _renderScale);
@@ -373,6 +374,7 @@ public sealed partial class TerminalControl : Control
     internal void StartSession(SessionAttachment? attachment = null)
     {
         if (IsClosed || _session is not null) return;
+        if (_startError is not null) { VisualChildren.Remove(_startError); LogicalChildren.Remove(_startError); _startError = null; }
         try
         {
             attachment ??= _restoreId is { } id ? _host.TryAttach(id) : null;
@@ -388,7 +390,16 @@ public sealed partial class TerminalControl : Control
         catch (Exception e)
         {
             // Show why (bad path, missing executable...) instead of leaving an empty tab with no clue.
-            _startError = $"Could not start \"{_profile.Name}\" ({_profile.Command}):\n{e.Message}\n\nCheck the profile in your profiles.json.";
+            _startError = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                Content = new SelectableTextBlock { Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap,
+                    Foreground = BrushFor(Color.Parse("#F14C4C")), FontFamily = _font, FontSize = _fontSize,
+                    Text = $"Could not start \"{_profile.Name}\" ({_profile.Command}):\n{e.Message}\n\nCheck the profile in your profiles.json." }
+            };
+            LogicalChildren.Add(_startError);
+            VisualChildren.Add(_startError);
+            InvalidateArrange();
             Repaint();
             return;
         }
