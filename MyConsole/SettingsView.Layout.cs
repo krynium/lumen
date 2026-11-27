@@ -187,14 +187,13 @@ public sealed partial class SettingsView
         var appearance = new StackPanel { Spacing = 18, Children =
         {
             _scheme,
-            Card("Visual effect", null, _effect, _effectEditor),
+            BuildEffectGroup(),
             Card("Typography", null, Row("Font family", _font, "Separate fallback fonts with commas."),
                 SettingRow("Font size", "Pixels at 100% display scale", _size),
                 SettingRow("Bold intense text", "Use bold for bright terminal text.", _boldIntenseText)),
             Card("Color overrides", "Override individual colors from the scheme.",
                 SettingRow("Text", null, _fg), SettingRow("Background", null, _bg), SettingRow("Cursor", null, _cursor))
         } };
-        AutomationProperties.SetName(_effect, "Visual effect");
         var media = new StackPanel { Spacing = 18, Children = { Card("Background image", null, _image),
             Card("Background video", VideoPlayer.IsSupported ? "Loops silently while the tab is visible." : "Video playback is available on macOS.", _video) } };
 
@@ -209,6 +208,41 @@ public sealed partial class SettingsView
         dock.Children.Add(footer);
         dock.Children.Add(Scroll(page));
         return dock;
+    }
+
+    private Border BuildEffectGroup()
+    {
+        AutomationProperties.SetName(_effect, "Visual effect");
+        _effect.Background = Surface;
+        _effect.BorderThickness = new Thickness(0);
+        _effect.CornerRadius = new CornerRadius(0);
+        _effect.Padding = new Thickness(13, 8);
+        _effect.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+
+        _effectEditor.BorderBrush = Line;
+        _effectEditor.BorderThickness = new Thickness(0, 1, 0, 0);
+        _effectEditor.Padding = new Thickness(13, 10, 13, 12);
+        return new Border
+        {
+            Background = Brush("#222224"), BorderBrush = Brush("#484649"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), ClipToBounds = true,
+            Child = new StackPanel { Children = { _effect, _effectEditor } }
+        };
+    }
+
+    private void ShowEffectHeader(bool fromTheme, EffectInfo? resolved)
+    {
+        var caption = fromTheme ? "VISUAL EFFECT · FROM THEME" : "VISUAL EFFECT";
+        var name = fromTheme ? resolved?.Name ?? "None" : _effect.SelectedItem?.ToString();
+        AutomationProperties.SetHelpText(_effect, fromTheme ? $"The theme selects {name}." : string.Empty);
+        _effect.SelectionBoxItemTemplate = new FuncDataTemplate<object>((_, _) => new StackPanel
+        {
+            Spacing = 2, Children =
+            {
+                Caption(caption),
+                new TextBlock { Text = name, FontSize = 17, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis }
+            }
+        });
     }
 
     private static Control PaletteStrip(TerminalTheme theme, double height, double? width = null)

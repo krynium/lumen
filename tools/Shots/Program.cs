@@ -1,6 +1,8 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
@@ -53,6 +55,12 @@ effect.SelectedItem = RenderEffects.Find("rain"); Shot("effect-rain");
 effect.SelectedItem = RenderEffects.Find("grass"); Shot("effect-grass");
 sub.SelectedIndex = 1; Shot("profiles-shell");
 sub.SelectedIndex = 2; Shot("profiles-background");
+sub.SelectedIndex = 0;
+var schemes = (MenuFlyout)Named<Button>("ChooseColorScheme").Flyout!;
+schemes.Items.OfType<MenuItem>().Single(i => AutomationProperties.GetName(i) == "Neon Nights")
+    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+Shot("effect-from-theme");
+effect.SelectedItem = "None"; Shot("effect-off");
 Console.WriteLine("wrote " + outDir);
 
 if (args.Contains("--picker"))

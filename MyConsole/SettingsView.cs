@@ -278,6 +278,7 @@ public sealed partial class SettingsView : UserControl
             }
             _effectEditor.Child = null;
             var settings = RenderEffects.Settings(profile, _catalog);
+            ShowEffectHeader(profile.Effect is null, settings?.Info);
             _effectEditor.IsVisible = settings.HasValue;
             if (settings is not { } current) return;
 
