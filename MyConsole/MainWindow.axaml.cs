@@ -48,6 +48,7 @@ public partial class MainWindow : Window
     }
 
     private readonly SessionHost _sessions;
+    private WindowsNotification? _windowsNotification;
     private bool _broadcastInput;
     private readonly ProfileStore _store;
     private readonly List<TabItem> _tabs = [];
@@ -86,6 +87,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _sessions.ProfileRenamed -= OnProfileRenamed;
+            _windowsNotification?.Dispose();
             _activityTimer.Stop();
             _noticeTimer.Stop();
             _findRefresh.Stop();
@@ -619,7 +621,12 @@ public partial class MainWindow : Window
         pane.Activity.Attention = $"{label} — {body}";
         RefreshTabChrome();
         if (alert && _settings.Notifications)
-            Notifier.Show(string.IsNullOrEmpty(title) ? label : $"{label} — {title}", body);
+        {
+            var heading = string.IsNullOrEmpty(title) ? label : $"{label} — {title}";
+            if (OperatingSystem.IsWindows())
+                (_windowsNotification ??= new WindowsNotification()).Show(TryGetPlatformHandle()?.Handle ?? 0, heading, body);
+            else Notifier.Show(heading, body);
+        }
     }
 
     private void ActivityTick()
