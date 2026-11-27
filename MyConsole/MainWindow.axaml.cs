@@ -664,6 +664,8 @@ public partial class MainWindow : Window
 
     private void OpenLauncher()
     {
+        CloseFind();
+        _palette.Close();
         LauncherSearch.Text = "";
         RefreshLauncher();
         ProfileLauncher.IsVisible = true;
@@ -861,6 +863,7 @@ public partial class MainWindow : Window
 
     private void OpenPalette()
     {
+        CloseFind();
         CloseLauncher();
         var items = new List<PaletteItem>
         {
@@ -1268,6 +1271,8 @@ public partial class MainWindow : Window
     private void OpenFind()
     {
         if (_active?.Terminal is null) return;
+        CloseLauncher();
+        _palette.Close();
         FindBar.IsVisible = true;
         FindBox.Focus();
         FindBox.SelectAll();
