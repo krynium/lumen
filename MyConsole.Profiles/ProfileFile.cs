@@ -48,6 +48,7 @@ public static partial class ProfileFile
         public string? Theme { get; set; }
         public string? Effect { get; set; }
         public double? EffectStrength { get; set; }
+        public JsonElement? EffectSettings { get; set; }
         public MediaDto? Image { get; set; }
         public MediaDto? Video { get; set; }
     }
@@ -103,7 +104,8 @@ public static partial class ProfileFile
                 string.IsNullOrWhiteSpace(d.Theme) ? null : d.Theme.Trim(),
                 string.IsNullOrWhiteSpace(d.Effect) ? null : d.Effect.Trim(),
                 d.EffectStrength is { } g ? Math.Clamp(g, 0, 1) : null,
-                d.BoldIntenseText ?? true));
+                d.BoldIntenseText ?? true,
+                ReadEffectSettings(d.EffectSettings, label, messages)));
         }
 
         if (profiles.Count == 0)
@@ -116,6 +118,29 @@ public static partial class ProfileFile
             messages.Add($"defaultProfile \"{dto.DefaultProfile}\" does not exist; using \"{profiles[0].Name}\".");
 
         return new ParseResult(new ProfileSet(profiles, dto.DefaultProfile ?? ""), messages);
+    }
+
+    private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>>? ReadEffectSettings(JsonElement? settings, string label, List<string> messages)
+    {
+        if (settings is null) return null;
+        if (settings.Value.ValueKind != JsonValueKind.Object)
+        {
+            messages.Add($"{label}: effectSettings must be an object.");
+            return null;
+        }
+        var result = new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var effect in settings.Value.EnumerateObject())
+        {
+            if (effect.Value.ValueKind != JsonValueKind.Object)
+            {
+                messages.Add($"{label}: ignored settings for {effect.Name}, expected an object.");
+                continue;
+            }
+            var fields = new Dictionary<string, JsonElement>();
+            foreach (var field in effect.Value.EnumerateObject()) fields[field.Name] = field.Value;
+            result[effect.Name] = fields;
+        }
+        return result;
     }
 
     private static double FontSize(double? value, string label, List<string> messages)
@@ -182,6 +207,7 @@ public static partial class ProfileFile
             Theme = p.Theme,
             Effect = p.Effect,
             EffectStrength = p.EffectStrength,
+            EffectSettings = p.EffectSettings is null ? null : JsonSerializer.SerializeToElement(p.EffectSettings),
         }).ToList(),
     }, Options);
 }

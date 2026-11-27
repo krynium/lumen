@@ -7,12 +7,6 @@ using Avalonia.Rendering.Composition;
 
 namespace MyConsole.Rendering;
 
-/// <summary>A background animation that can paint a frame without touching the terminal or the UI thread.</summary>
-internal interface ICompositorBackdrop : IRenderEffect, IAnimatedEffect
-{
-    Action<ImmediateDrawingContext, Rect, double> CreatePainter(Color foreground);
-}
-
 /// <summary>Hosts a compositor visual between the background media and the terminal text.</summary>
 internal sealed class AnimatedBackdrop : Control
 {

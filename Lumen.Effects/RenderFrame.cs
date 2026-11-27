@@ -58,7 +58,7 @@ public enum RenderStage
 }
 
 /// <summary>
-/// A pluggable visual effect. Add one by implementing this and returning it from <see cref="RenderEffects.For"/>;
+/// A pluggable visual effect. Add one by implementing this and exporting it from an <see cref="IEffectPlugin"/>;
 /// the terminal's own drawing code never needs to change.
 /// </summary>
 public interface IRenderEffect
@@ -80,4 +80,10 @@ public interface ITextRecolor
 public interface IAnimatedEffect
 {
     TimeSpan FrameInterval { get; }
+}
+
+/// <summary>A background animation that can paint a frame without touching the terminal or the UI thread.</summary>
+public interface ICompositorBackdrop : IRenderEffect, IAnimatedEffect
+{
+    Action<ImmediateDrawingContext, Rect, double> CreatePainter(Color foreground);
 }

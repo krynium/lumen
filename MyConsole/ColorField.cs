@@ -2,6 +2,7 @@ using Avalonia.Input;
 using System;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Automation;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -31,6 +32,9 @@ public sealed class ColorField : StackPanel
             Flyout = new Flyout { Content = _picker, Placement = PlacementMode.BottomEdgeAlignedLeft },
         };
         var reset = new Button { Content = "↺", Padding = new Thickness(8, 4), FontSize = 13 };
+        AutomationProperties.SetName(swatchButton, "Pick a color");
+        AutomationProperties.SetName(_hex, "Hex color");
+        AutomationProperties.SetName(reset, "Restore default color");
         ToolTip.SetTip(swatchButton, "Pick a color");
         ToolTip.SetTip(reset, "Use the default color");
 
@@ -81,7 +85,7 @@ public sealed class ColorField : StackPanel
         _swatch.Background = new SolidColorBrush(shown);
         _picker.Color = shown;
         if (updateText) _hex.Text = value ?? Format(shown);       // an unset color shows the default's hex, dimmed
-        if (value is null) _hex.Foreground = new SolidColorBrush(Color.Parse("#8A8A8A"));
+        if (value is null) _hex.Foreground = new SolidColorBrush(Color.Parse("#B5B2AF"));
         else _hex.ClearValue(TextBox.ForegroundProperty);
     }
 }

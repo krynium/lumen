@@ -18,10 +18,10 @@ namespace MyConsole.Rendering;
 /// drawn blades. With no images it falls back to the drawn meadow.
 /// </para>
 /// </summary>
-public sealed class GrassEffect(double strength) : IRenderEffect, IAnimatedEffect
+public sealed class GrassEffect(double strength, double heightScale = 1, double windScale = 1, bool flowers = true) : IRenderEffect, IAnimatedEffect
 {
     public RenderStage Stage => RenderStage.BehindText;      // behind the text, so a prompt on the last line stays readable
-    public TimeSpan FrameInterval => TimeSpan.FromMilliseconds(33);
+    public TimeSpan FrameInterval => windScale > 0 ? TimeSpan.FromMilliseconds(33) : System.Threading.Timeout.InfiniteTimeSpan;
     public double Strength { get; } = Math.Clamp(strength, 0, 1);
 
     /// <summary>Spacing in pixels between blades, height as a share of the strip, blade width, and three shades.</summary>
@@ -72,7 +72,7 @@ public sealed class GrassEffect(double strength) : IRenderEffect, IAnimatedEffec
         var h = frame.Bounds.Height;
         if (w <= 0 || h <= 0 || Strength <= 0) return;
 
-        var strip = Math.Clamp(h * 0.07, 30, 130) * (0.6 + 0.8 * Strength);      // height of the tallest blades
+        var strip = Math.Clamp(h * 0.07, 30, 130) * (0.6 + 0.8 * Strength) * heightScale;      // height of the tallest blades
         var density = 0.55 + 0.9 * Strength;
         var t = frame.Time;
         var ground = h + 2;
@@ -82,7 +82,7 @@ public sealed class GrassEffect(double strength) : IRenderEffect, IAnimatedEffec
 
         DrawRow(ctx, Rows[0], 0, w, ground, strip, density, t);
         DrawRow(ctx, Rows[1], 1, w, ground, strip, density, t);
-        DrawFlowers(ctx, w, ground, strip, t);
+        if (flowers) DrawFlowers(ctx, w, ground, strip, t);
         DrawRow(ctx, Rows[2], 2, w, ground, strip, density, t);
     }
 
@@ -102,7 +102,7 @@ public sealed class GrassEffect(double strength) : IRenderEffect, IAnimatedEffec
                 var height = strip * spec.Height * (0.9 + 0.35 * Unit(id, 3)) * 1.25;
                 Plant(ctx, image, x, ground, height, Unit(id, 4) < 0.5, Wind(x, t + Unit(id, 5) * 0.3) * spec.Sway, 0.55 + 0.45 * (row / 2.0));
             }
-            if (row == 1 && _flowers!.Count > 0)
+            if (flowers && row == 1 && _flowers!.Count > 0)
             {
                 var n = (int)(w / 130 * (0.5 + Strength));
                 for (var i = 0; i < n; i++)
@@ -131,8 +131,8 @@ public sealed class GrassEffect(double strength) : IRenderEffect, IAnimatedEffec
     }
 
     /// <summary>Wind at a place and time, -1..1: slow waves rolling left to right, a faster ripple, and a gentle overall breathing.</summary>
-    private static double Wind(double x, double t) =>
-        0.55 * Math.Sin(x * 0.011 - t * 1.5) + 0.30 * Math.Sin(x * 0.029 - t * 2.7 + 1.3) + 0.15 * Math.Sin(t * 0.8);
+    private double Wind(double x, double t) => windScale * (
+        0.55 * Math.Sin(x * 0.011 - t * 1.5) + 0.30 * Math.Sin(x * 0.029 - t * 2.7 + 1.3) + 0.15 * Math.Sin(t * 0.8));
 
     private void DrawRow(DrawingContext ctx, Row row, int rowIndex, double w, double ground, double strip, double density, double t)
     {
@@ -194,7 +194,7 @@ public sealed class GrassEffect(double strength) : IRenderEffect, IAnimatedEffec
 
             var petal = Petals[(int)(Unit(salt + i, 3) * Petals.Length)];
             var r = 2.2 + 1.6 * Unit(salt + i, 4);
-            var bob = Math.Sin(t * 2.1 + i) * 0.25;                                // the head nods a little
+            var bob = windScale * Math.Sin(t * 2.1 + i) * 0.25;                                // the head nods a little
             var spin = Unit(salt + i, 5) * Math.PI + bob;
             for (var k = 0; k < 5; k++)
             {

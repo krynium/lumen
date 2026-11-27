@@ -2,12 +2,15 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using MyConsole.Rendering;
 using MyConsole;
 using MyConsole.Profiles;
 
 // Renders the settings page offscreen to PNG files so the design can be reviewed without a display.
-// usage: Shots <outputDir> [page index...]
+// usage: Shots <outputDir> [height] [--width=440]
 var outDir = args.Length > 0 ? args[0] : "/tmp/shots";
 Directory.CreateDirectory(outDir);
 
@@ -19,33 +22,37 @@ AppBuilder.Configure<App>()
 
 var temp = Path.Combine(Path.GetTempPath(), "mc-shots-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(temp);
-var store = new ProfileStore(Path.Combine(temp, "profiles.json"), () => ShellDetector.Detect(ShellEnvironment.Current()));
+using var store = new ProfileStore(Path.Combine(temp, "profiles.json"), () => ShellDetector.Detect(ShellEnvironment.Current()));
 var settings = new AppSettings();
 var view = new SettingsView(store, settings);
-var window = new Window { Width = 1180, Height = args.Length > 1 ? int.Parse(args[1]) : 820, Background = new SolidColorBrush(Color.Parse("#1E1E1E")), Content = view };
+var widthArg = args.FirstOrDefault(a => a.StartsWith("--width="));
+var width = widthArg is null ? 440 : int.Parse(widthArg["--width=".Length..]);
+var window = new Window { Width = width, Height = args.Length > 1 && int.TryParse(args[1], out var height) ? height : 820, Background = new SolidColorBrush(Color.Parse("#1E1E1E")), Content = view };
 window.Show();
 
 void Shot(string name)
 {
     Dispatcher.UIThread.RunJobs();
-    var frame = window.CaptureRenderedFrame();
-    frame?.Save(Path.Combine(outDir, name + ".png"));
+    using var frame = window.CaptureRenderedFrame();
+    frame?.Save(Path.Combine(outDir, name + ".png"), PngBitmapEncoderOptions.Default);
 }
 
-var rail = view.GetType().GetField("_rail", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(view) as ListBox;
+T Named<T>(string name) where T : Control => view.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+var rail = Named<ListBox>("SettingsPages");
+var sub = Named<ListBox>("ProfileSections");
 string[] names = ["profiles", "general", "shortcuts", "about"];
-var sub = view.GetType().GetField("_sub", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(view) as ListBox;
 for (var i = 0; i < names.Length; i++)
 {
-    if (rail is not null) rail.SelectedIndex = i;
+    rail.SelectedIndex = i;
     Shot(names[i]);
 }
-if (rail is not null && sub is not null)
-{
-    rail.SelectedIndex = 0;
-    sub.SelectedIndex = 1; Shot("profiles-appearance");
-    sub.SelectedIndex = 2; Shot("profiles-background");
-}
+rail.SelectedIndex = 0;
+sub.SelectedIndex = 0; Shot("profiles-appearance");
+var effect = Named<ComboBox>("ProfileEffect");
+effect.SelectedItem = RenderEffects.Find("rain"); Shot("effect-rain");
+effect.SelectedItem = RenderEffects.Find("grass"); Shot("effect-grass");
+sub.SelectedIndex = 1; Shot("profiles-shell");
+sub.SelectedIndex = 2; Shot("profiles-background");
 Console.WriteLine("wrote " + outDir);
 
 if (args.Contains("--picker"))
@@ -57,7 +64,7 @@ if (args.Contains("--picker"))
     var btn = cf.Children.OfType<Button>().First();
     btn.Flyout!.ShowAt(btn);
     for (var i = 0; i < 10; i++) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(50); }
-    w3.CaptureRenderedFrame()?.Save(Path.Combine(outDir, "picker.png"));
+    w3.CaptureRenderedFrame()?.Save(Path.Combine(outDir, "picker.png"), PngBitmapEncoderOptions.Default);
 }
 
 if (args.Contains("--glow"))
@@ -69,7 +76,7 @@ if (args.Contains("--glow"))
     var w4 = new Window { Width = 900, Height = 600, Background = Brushes.Black, Content = panel };
     w4.Show();
     for (var i = 0; i < 12; i++) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(100); }
-    w4.CaptureRenderedFrame()?.Save(Path.Combine(outDir, "glow.png"));
+    w4.CaptureRenderedFrame()?.Save(Path.Combine(outDir, "glow.png"), PngBitmapEncoderOptions.Default);
 }
 
 if (args.Contains("--about"))
@@ -77,5 +84,5 @@ if (args.Contains("--about"))
     var about = new AboutDialog();
     about.Show();
     for (var i = 0; i < 5; i++) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(50); }
-    about.CaptureRenderedFrame()?.Save(Path.Combine(outDir, "about-dialog.png"));
+    about.CaptureRenderedFrame()?.Save(Path.Combine(outDir, "about-dialog.png"), PngBitmapEncoderOptions.Default);
 }

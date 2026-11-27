@@ -29,6 +29,8 @@
     </ItemGroup>
 
     <ItemGroup>
+      <ProjectReference Include="../Lumen.Effects/Lumen.Effects.csproj" />
+      <ProjectReference Include="../effects/*/*.LumenEffect.csproj" />
       <InternalsVisibleTo Include="MyConsole.App.Tests" />
       <ProjectReference Include="..\MyConsole.Sessions\MyConsole.Sessions.csproj" />
       <ProjectReference Include="..\MyConsole.Terminal\MyConsole.Terminal.csproj" />

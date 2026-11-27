@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
@@ -10,10 +11,10 @@ namespace MyConsole;
 /// <summary>Settings for one background picture or video: file, opacity and fit.</summary>
 public sealed class MediaField : StackPanel
 {
-    private readonly TextBox _path = new() { PlaceholderText = "none", MinHeight = 30, MinWidth = 260 };
-    private readonly Slider _opacity = new() { Minimum = 0, Maximum = 1, Value = 0.35, Width = 180, TickFrequency = 0.05, IsSnapToTickEnabled = true };
-    private readonly TextBlock _opacityText = new() { Width = 40, VerticalAlignment = VerticalAlignment.Center };
-    private readonly ComboBox _fit = new() { ItemsSource = Enum.GetValues<MediaFit>(), SelectedItem = MediaFit.Cover, MinWidth = 130, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+    private readonly TextBox _path = new() { PlaceholderText = "File path" };
+    private readonly Slider _opacity = new() { Minimum = 0, Maximum = 1, Value = 0.35, TickFrequency = 0.05, IsSnapToTickEnabled = true };
+    private readonly TextBlock _opacityText = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly ComboBox _fit = new() { ItemsSource = Enum.GetValues<MediaFit>(), SelectedItem = MediaFit.Cover, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly FilePickerFileType _kind;
     private readonly string _title;
     private bool _updating;
@@ -28,15 +29,13 @@ public sealed class MediaField : StackPanel
 
         var browse = new Button { Content = "Browse…" };
         var clear = new Button { Content = "Clear" };
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _path, browse, clear } };
-        var options = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Spacing = 10,
-            Children = { new TextBlock { Text = "Opacity", FontSize = 12, Foreground = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#8A8A8A")), VerticalAlignment = VerticalAlignment.Center }, _opacity, _opacityText,
-                         new TextBlock { Text = "Fit", FontSize = 12, Foreground = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#8A8A8A")), VerticalAlignment = VerticalAlignment.Center, Margin = new Avalonia.Thickness(12, 0, 0, 0) }, _fit },
-        };
-        Children.Add(line);
-        Children.Add(options);
+        AutomationProperties.SetName(_path, title);
+        AutomationProperties.SetName(_opacity, $"{kindName} opacity");
+        AutomationProperties.SetName(_fit, $"{kindName} fit");
+        var label = (string text) => new TextBlock { Text = text, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        Children.Add(SettingsView.Columns("*,Auto,Auto", 6, _path, browse, clear));
+        Children.Add(SettingsView.Columns("Auto,*,Auto", 10, label("Opacity"), _opacity, _opacityText));
+        Children.Add(SettingsView.Columns("Auto,*", 12, label("Fit"), _fit));
 
         browse.Click += async (_, _) =>
         {

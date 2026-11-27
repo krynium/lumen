@@ -415,6 +415,7 @@ public partial class MainWindow : Window
         }
         SettingsDock.IsVisible = true;
         if (_active?.Profile is { } profile) _settingsView.SelectProfile(profile.Name);
+        Dispatcher.UIThread.Post(() => { if (SettingsDock.IsVisible) _settingsView.FocusNavigation(); }, DispatcherPriority.Loaded);
     }
 
     private void CloseSettings()

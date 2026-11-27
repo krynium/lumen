@@ -1,0 +1,98 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Styles.Resources>
+        <x:Double x:Key="SliderHorizontalHeight">36</x:Double>
+        <SolidColorBrush x:Key="SettingsInput">#262628</SolidColorBrush>
+        <SolidColorBrush x:Key="SettingsLine">#424144</SolidColorBrush>
+        <SolidColorBrush x:Key="SettingsAccent">#E6B980</SolidColorBrush>
+        <SolidColorBrush x:Key="SettingsMuted">#B5B2AF</SolidColorBrush>
+        <SolidColorBrush x:Key="ToggleSwitchFillOn">#E6B980</SolidColorBrush>
+        <SolidColorBrush x:Key="ToggleSwitchStrokeOn">#E6B980</SolidColorBrush>
+        <SolidColorBrush x:Key="SliderThumbBackground">#E6B980</SolidColorBrush>
+        <SolidColorBrush x:Key="SliderTrackValueFill">#E6B980</SolidColorBrush>
+        <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver">#F2CC9D</SolidColorBrush>
+        <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver">#F2CC9D</SolidColorBrush>
+        <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver">#F2CC9D</SolidColorBrush>
+        <SolidColorBrush x:Key="SliderTrackValueFillPointerOver">#F2CC9D</SolidColorBrush>
+        <SolidColorBrush x:Key="ToggleSwitchFillOnPressed">#CFA675</SolidColorBrush>
+        <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed">#CFA675</SolidColorBrush>
+        <SolidColorBrush x:Key="SliderThumbBackgroundPressed">#CFA675</SolidColorBrush>
+        <SolidColorBrush x:Key="SliderTrackValueFillPressed">#CFA675</SolidColorBrush>
+        <SolidColorBrush x:Key="ToggleSwitchKnobFillOn">#30271E</SolidColorBrush>
+        <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver">#30271E</SolidColorBrush>
+        <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed">#30271E</SolidColorBrush>
+    </Styles.Resources>
+
+    <Style Selector="Button, ComboBox, TextBox, AutoCompleteBox, NumericUpDown">
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="MinHeight" Value="34"/>
+    </Style>
+    <Style Selector="ComboBox, TextBox, AutoCompleteBox, NumericUpDown">
+        <Setter Property="Background" Value="{StaticResource SettingsInput}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource SettingsLine}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <Style Selector="Button.tool">
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Background" Value="{StaticResource SettingsInput}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource SettingsLine}"/>
+        <Setter Property="Padding" Value="9,5"/>
+    </Style>
+    <Style Selector="ListBox.navigation">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style Selector="ListBox.navigation ListBoxItem">
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="MinHeight" Value="34"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="Foreground" Value="{StaticResource SettingsMuted}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Padding" Value="3,4"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Grid>
+                    <Border Name="Tile" CornerRadius="4"/>
+                    <ContentPresenter Name="NavigationLabel" Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      Foreground="{TemplateBinding Foreground}"
+                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      Padding="{TemplateBinding Padding}"/>
+                    <Border Name="Indicator" Height="2" VerticalAlignment="Bottom" Margin="9,0"/>
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="ListBox.navigation ListBoxItem:pointerover /template/ Border#Tile">
+        <Setter Property="Background" Value="#353436"/>
+    </Style>
+    <Style Selector="ListBox.navigation ListBoxItem:focus-visible /template/ Border#Tile">
+        <Setter Property="BorderBrush" Value="{StaticResource SettingsAccent}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+    <Style Selector="ListBox.navigation ListBoxItem:selected">
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="#F4EEE5"/>
+    </Style>
+    <Style Selector="ListBox.pages ListBoxItem:selected /template/ Border#Indicator">
+        <Setter Property="Background" Value="{StaticResource SettingsAccent}"/>
+    </Style>
+    <Style Selector="ListBox.sections ListBoxItem:selected /template/ Border#Tile">
+        <Setter Property="Background" Value="#45403A"/>
+    </Style>
+    <Style Selector="ListBox.sections ListBoxItem:selected">
+        <Setter Property="Foreground" Value="#F4D6AA"/>
+    </Style>
+    <Style Selector="Button.scheme">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+</Styles>

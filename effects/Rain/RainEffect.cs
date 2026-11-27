@@ -16,7 +16,7 @@ namespace MyConsole.Rendering;
 /// Every drop is a pure function of its index and <see cref="RenderFrame.Time"/>, so no state is kept.
 /// <c>Strength</c> sets how heavy the rain is.
 /// </summary>
-public sealed partial class RainEffect(double strength) : ICompositorBackdrop
+public sealed partial class RainEffect(double strength, double windVelocity = 164, double rainfall = 100, bool splashes = true) : ICompositorBackdrop
 {
     public RenderStage Stage => RenderStage.BehindText;      // behind the text, so output stays readable
     public TimeSpan FrameInterval => TimeSpan.FromMilliseconds(25);
@@ -77,7 +77,7 @@ public sealed partial class RainEffect(double strength) : ICompositorBackdrop
         _foreground = foreground;
         var tint = Mix(Color.FromRgb(0xB4, 0xD2, 0xF0), foreground, 0.2);
         var gain = Math.Min(1, 0.45 + Strength);
-        var heavy = 0.25 + 1.25 * Strength;
+        var heavy = (0.25 + 1.25 * Strength) * rainfall / 100;
         var palette = new Palette(tint, gain);
         return _painter = (ctx, bounds, time) =>
         {
@@ -100,11 +100,12 @@ public sealed partial class RainEffect(double strength) : ICompositorBackdrop
         public void Render(ImmediateDrawingContext ctx) => paint(ctx, bounds, time);
     }
 
-    private static void DrawParticles(ImmediateDrawingContext ctx, Rect bounds, double time, double heavy, double gain, Palette palette)
+    private void DrawParticles(ImmediateDrawingContext ctx, Rect bounds, double time, double heavy, double gain, Palette palette)
     {
         var w = bounds.Width;
         var h = bounds.Height;
-        var wind = 0.20 + 0.05 * Math.Sin(time * 0.6) + 0.02 * Math.Sin(time * 2.3);
+        // Velocity is measured at the middle depth. Nearer drops travel farther in the same time.
+        var wind = windVelocity / 820 * (1 + 0.25 * Math.Sin(time * 0.6) + 0.10 * Math.Sin(time * 2.3));
         using var lease = ctx.TryGetFeature<ISkiaSharpApiLeaseFeature>()?.Lease();
         var sprites = lease is null ? null : new SpriteBatch(lease.SkCanvas, palette.Tint);
         for (var li = 0; li < Layers.Length; li++)
@@ -123,7 +124,7 @@ public sealed partial class RainEffect(double strength) : ICompositorBackdrop
                 var life = time + Unit(id, 4, 0) * period;
                 var cycle = (long)Math.Floor(life / period);
                 var t = life - cycle * period;                         // seconds into this drop's cycle
-                var xLand = Unit(id, 5, cycle) * (w + h * wind);
+                var xLand = Unit(id, 5, cycle) * (w + h * Math.Abs(wind)) + Math.Min(0, h * wind);
 
                 if (t < fall)
                 {
@@ -132,7 +133,7 @@ public sealed partial class RainEffect(double strength) : ICompositorBackdrop
                     if (sprites is null) DrawStreak(ctx, palette, li, head, length, wind);
                     else sprites.Streak(li, head, length, wind, (byte)(255 * layer.Alpha * gain));
                 }
-                else if (li > 0)
+                else if (splashes && li > 0)
                 {
                     Splash(ctx, sprites, palette, layer, id, cycle, xLand, ground, (t - fall) / SplashSeconds, gain);
                 }

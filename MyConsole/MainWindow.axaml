@@ -48,8 +48,8 @@
             <Grid x:Name="BodyGrid" ColumnDefinitions="*,Auto">
                 <Grid x:Name="TerminalHost" Background="#1E1E1E" />
                 <!-- Settings dock: sits beside the terminal so edits can be watched live. -->
-                <Border x:Name="SettingsDock" Grid.Column="1" IsVisible="False" Width="440" Background="#1E1E1E"
-                        BorderBrush="#333337" BorderThickness="1,0,0,0">
+                <Border x:Name="SettingsDock" Grid.Column="1" IsVisible="False" Width="440" Background="#1B1B1D"
+                        BorderBrush="#3B3A3C" BorderThickness="1,0,0,0">
                     <Grid>
                         <ContentPresenter x:Name="SettingsHost" />
                         <Border x:Name="DockGrip" HorizontalAlignment="Left" Width="6" Margin="-3,0,0,0" Background="Transparent"

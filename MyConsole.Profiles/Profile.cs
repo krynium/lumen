@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace MyConsole.Profiles;
 
 /// <summary>A launchable shell: what to run, and how its tab and terminal should look.</summary>
@@ -18,8 +20,24 @@ public sealed record Profile(
     string? Theme = null,
     string? Effect = null,
     double? EffectStrength = null,
-    bool BoldIntenseText = true)
+    bool BoldIntenseText = true,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>>? EffectSettings = null)
 {
+    public IReadOnlyDictionary<string, JsonElement>? SettingsFor(string effectId) =>
+        EffectSettings?.GetValueOrDefault(effectId);
+
+    // Copy both levels so a duplicate profile can be edited independently.
+    public Profile WithEffectSetting(string effectId, string key, JsonElement value)
+    {
+        var effects = EffectSettings is null
+            ? new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>(EffectSettings, StringComparer.OrdinalIgnoreCase);
+        var fields = effects.TryGetValue(effectId, out var previous) ? new Dictionary<string, JsonElement>(previous) : new();
+        fields[key] = value.Clone();
+        effects[effectId] = fields;
+        return this with { EffectSettings = effects };
+    }
+
     public const string DefaultAccent = "#8E9AAF";
     // Avalonia measures in DIPs. Windows Terminal's 12 pt corresponds to 16 DIPs.
     public static double DefaultFontSize => OperatingSystem.IsWindows() ? 16 : 14;

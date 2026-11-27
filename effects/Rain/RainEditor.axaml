@@ -1,0 +1,15 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="MyConsole.Rendering.RainEditor">
+    <StackPanel Spacing="10">
+        <ContentControl x:Name="StrengthField"/>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <StackPanel Spacing="3" VerticalAlignment="Center">
+                <TextBlock x:Name="WindLabel" FontWeight="Medium" FontSize="13"/>
+                <TextBlock Text="px/s · Negative blows left" FontSize="12" Opacity="0.74" TextWrapping="Wrap"/>
+            </StackPanel>
+            <NumericUpDown x:Name="WindSpeed" Grid.Column="1" Width="122" FormatString="0"/>
+        </Grid>
+        <StackPanel x:Name="WeatherFields" Spacing="10"/>
+    </StackPanel>
+</UserControl>
