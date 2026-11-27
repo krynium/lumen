@@ -52,7 +52,7 @@ public partial class MainWindow : Window
     private readonly ProfileStore _store;
     private readonly List<TabItem> _tabs = [];
     private readonly List<string> _recent = [];                 // profile names, most recently opened first
-    private readonly Stack<Profile> _closedTabs = new();
+    private readonly Stack<(Profile Profile, PaneLayout? Layout)> _closedTabs = new();
     private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(7) };
     private TabItem? _active;
     private readonly AppSettings _settings;
@@ -481,7 +481,8 @@ public partial class MainWindow : Window
         var index = _tabs.IndexOf(tab);
         if (index < 0) return;                      // already closed (e.g. exit raced with the × button)
 
-        if (tab.Profile is not null) _closedTabs.Push(tab.Profile);
+        if (tab.Profile is not null)
+            _closedTabs.Push((tab.Profile, tab.Panes is { Child: not null } panes ? panes.Capture(false) : null));
         _tabs.RemoveAt(index);
         Tabs.Children.Remove(tab.Header);
         tab.Panes?.CloseAll();
@@ -513,7 +514,7 @@ public partial class MainWindow : Window
 
     private void ReopenClosedTab()
     {
-        if (_closedTabs.TryPop(out var profile)) NewTab(profile);
+        if (_closedTabs.TryPop(out var closed)) NewTab(closed.Profile, closed.Layout);
         UpdateMenuState();
     }
 
