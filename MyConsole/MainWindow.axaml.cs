@@ -1377,7 +1377,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!OperatingSystem.IsMacOS() && m == KeyModifiers.Alt && e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        if (!OperatingSystem.IsMacOS() && m == KeyModifiers.Alt && !SettingsDock.IsKeyboardFocusWithin &&
+            !_palette.IsVisible && !ProfileLauncher.IsVisible && !FindBar.IsKeyboardFocusWithin &&
+            e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
         {
             FocusPane(e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0, e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0);
             e.Handled = true;
