@@ -410,18 +410,26 @@ public sealed partial class SettingsView : UserControl
         _video.ValueChanged += v => Edit(p => p with { Video = v });
     }
 
+    private bool _nameValidationError;
+
     private void Edit(Func<Profile, Profile> change, bool renamed = false, bool refreshRow = false)
     {
         if (_loading || _index < 0) return;
         var old = _profiles[_index];
         var updated = change(old);
-        if (updated == old) return;
+        if (updated == old)
+        {
+            if (renamed && _nameValidationError) { _nameValidationError = false; ShowStatus(null); }
+            return;
+        }
 
         if (renamed)
         {
+            _nameValidationError = true;
             if (updated.Name.Length == 0) { ShowStatus("A profile needs a name — not saved yet.", error: true); return; }
             if (_profiles.Where((_, i) => i != _index).Any(p => Same(p.Name, updated.Name)))
             { ShowStatus($"There is already a profile named \"{updated.Name}\" — not saved yet.", error: true); return; }
+            _nameValidationError = false;
             if (Same(old.Name, _defaultName)) _defaultName = updated.Name;
         }
         ShowStatus(null);
