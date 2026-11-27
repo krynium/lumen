@@ -99,13 +99,16 @@ public sealed partial class TerminalControl
     {
         int sb, rows;
         lock (emu.SyncRoot) { sb = emu.Buffer.ScrollbackCount; rows = emu.Buffer.Rows; }
-        var total = sb + rows;
-        var topLine = (int)Math.Round(y / Math.Max(1, Bounds.Height) * total - rows / 2.0);
+        var thumb = ThumbHeight(Bounds.Height, rows, sb);
+        var topLine = (int)Math.Round((y - thumb / 2) / Math.Max(1, Bounds.Height - thumb) * sb);
         var next = Math.Clamp(sb - topLine, 0, sb);
         if (next == _viewOffset) return;
         _viewOffset = next;
         Repaint();
     }
+
+    private static double ThumbHeight(double height, int rows, int history) =>
+        Math.Min(height, Math.Max(24, height * rows / (history + (double)rows)));
 
     private void DrawScrollbar(DrawingContext ctx, TerminalEmulator emu)
     {
@@ -135,8 +138,8 @@ public sealed partial class TerminalControl
             ctx.FillRectangle(BrushFor(color), new Rect(x - 3, y, w + 3, 2));
         }
 
-        var top = (sb - _viewOffset) / total * h;
-        var thumbH = Math.Max(24, rows / total * h);
+        var thumbH = ThumbHeight(h, rows, sb);
+        var top = (h - thumbH) * (sb - _viewOffset) / Math.Max(1, sb);
         var alpha = (byte)(wide ? 0x90 : _viewOffset > 0 ? 0x60 : 0x30);
         ctx.DrawRectangle(BrushFor(Color.FromArgb(alpha, 0xC8, 0xC8, 0xC8)), null,
             new Rect(x, Math.Min(top, h - thumbH), w, thumbH), w / 2, w / 2);

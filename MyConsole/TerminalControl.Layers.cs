@@ -196,7 +196,6 @@ public sealed partial class TerminalControl
         if (_dimmed) ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0x55, 0, 0, 0)), new Rect(Bounds.Size));
         if (DateTime.UtcNow < _bellUntil)
             ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), new Rect(Bounds.Size));
-        DrawScrollIndicator(ctx, emu);
 
         if (_layer.Problem is { } problem)
         {
@@ -388,15 +387,4 @@ public sealed partial class TerminalControl
             ctx.FillRectangle(brush, new Rect(x, y, 2, _cellH));
     }
 
-    private void DrawScrollIndicator(DrawingContext ctx, TerminalEmulator emu)
-    {
-        if (_viewOffset <= 0 || _preview is not null) return;
-        int sb, rows;
-        lock (emu.SyncRoot) { sb = emu.Buffer.ScrollbackCount; rows = emu.Buffer.Rows; }
-        var total = (double)(sb + rows);
-        var h = Math.Max(24, Bounds.Height * rows / total);
-        var y = (Bounds.Height - h) * (sb - _viewOffset) / Math.Max(1, sb);
-        ctx.DrawRectangle(BrushFor(Color.FromArgb(0x90, 0xC8, 0xC8, 0xC8)), null,
-            new Rect(Bounds.Width - 6, y, 4, h), 2, 2);
-    }
 }
