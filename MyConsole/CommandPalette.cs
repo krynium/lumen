@@ -61,10 +61,11 @@ public sealed class CommandPalette : Grid
     {
         var row = new DockPanel { Margin = new Thickness(4, 2) };
         if (item is null) return row;
-        var hint = new TextBlock { Text = item.Hint, FontSize = 11.5, Foreground = new SolidColorBrush(Color.Parse("#808080")), VerticalAlignment = VerticalAlignment.Center };
+        var hint = new TextBlock { Text = item.Hint, MaxWidth = 152, Margin = new Thickness(8, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11.5, Foreground = new SolidColorBrush(Color.Parse("#808080")), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(hint, Dock.Right);
         row.Children.Add(hint);
-        row.Children.Add(new TextBlock { Text = item.Title, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center });
+        ToolTip.SetTip(row, string.IsNullOrEmpty(item.Hint) ? item.Title : $"{item.Title}\n{item.Hint}");
+        row.Children.Add(new TextBlock { Text = item.Title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center });
         return row;
     }
 

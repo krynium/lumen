@@ -636,7 +636,8 @@ public partial class MainWindow : Window
         };
 
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-        text.Children.Add(new TextBlock { Text = p.Name, FontSize = 13.5, Foreground = Brushes.White });
+        text.Children.Add(new TextBlock { Text = p.Name, FontSize = 13.5, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis });
+        ToolTip.SetTip(text, $"{p.Name}\n{p.Command}");
         text.Children.Add(new TextBlock
         {
             Text = p.Command, FontSize = 11, Foreground = new SolidColorBrush(Color.Parse("#8A8A8A")),
