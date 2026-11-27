@@ -56,6 +56,7 @@ public sealed partial class SettingsView : UserControl
 
     /// <summary>Raised after the profile list has been written to disk.</summary>
     public event Action? Saved;
+    internal event Action<string, Profile>? ProfileRenamed;
 
     /// <summary>Raised by the close button; the window hides the panel.</summary>
     public event Action? CloseRequested;
@@ -426,6 +427,7 @@ public sealed partial class SettingsView : UserControl
         ShowStatus(null);
 
         _profiles[_index] = updated;
+        if (renamed) ProfileRenamed?.Invoke(old.Name, updated);
         if (renamed || refreshRow) UpdateListRow();
         QueueSave();
     }

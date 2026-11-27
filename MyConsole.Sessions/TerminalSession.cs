@@ -18,7 +18,7 @@ public sealed class TerminalSession
     private readonly TaskCompletionSource<int> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public Guid Id { get; } = Guid.NewGuid();
-    public Profile Profile { get; }
+    public Profile Profile { get; internal set; }
     public Task<int> Completion => _completion.Task;
 
     public TerminalEmulator Emulator { get; }

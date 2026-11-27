@@ -80,10 +80,12 @@ public partial class MainWindow : Window
         _settings = AppSettings.Load(_store.FilePath);
         _activityTimer.Tick += (_, _) => ActivityTick();
         _activityTimer.Start();
+        _sessions.ProfileRenamed += OnProfileRenamed;
         Activated += (_, _) => { _active?.Terminal?.Activity.Acknowledge(); RefreshTabChrome(); };
         _store.Changed += () => Dispatcher.UIThread.Post(OnProfilesChanged);
         Closed += (_, _) =>
         {
+            _sessions.ProfileRenamed -= OnProfileRenamed;
             _activityTimer.Stop();
             _noticeTimer.Stop();
             _findRefresh.Stop();
@@ -453,6 +455,7 @@ public partial class MainWindow : Window
         {
             _settingsView = new SettingsView(_store, _settings);
             _settingsView.Saved += OnSettingsSaved;
+            _settingsView.ProfileRenamed += _sessions.RenameProfile;
             _settingsView.CloseRequested += CloseSettings;
             SettingsHost.Content = _settingsView;
             BodyGrid.SizeChanged += (_, _) => { if (SettingsDock.IsVisible) FitSettingsDock(); };
@@ -478,6 +481,23 @@ public partial class MainWindow : Window
         if (!SettingsDock.IsVisible) return;
         SettingsDock.IsVisible = false;
         _active?.Terminal?.Focus();
+    }
+
+    private void OnProfileRenamed(string oldName, Profile profile)
+    {
+        foreach (var tab in _tabs)
+        {
+            if (tab.Panes is not { } panes) continue;
+            foreach (var pane in panes.Terminals.Where(p => string.Equals(p.Profile.Name, oldName, StringComparison.OrdinalIgnoreCase)))
+                pane.ApplyProfile(profile);
+            tab.Profile = panes.Active.Profile;
+            if (tab.Profile.Name == profile.Name && string.IsNullOrWhiteSpace(panes.Active.LastTitle))
+            {
+                tab.Label.Text = tab.Title = profile.Name;
+                if (tab == _active) Title = tab.Title;
+            }
+        }
+        RefreshTabChrome();
     }
 
     private void OnSettingsSaved()

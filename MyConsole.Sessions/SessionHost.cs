@@ -16,6 +16,16 @@ public sealed class SessionHost : IDisposable
     private bool _disposed;
 
     public event Action? Changed;
+    public event Action<string, Profile>? ProfileRenamed;
+
+    public void RenameProfile(string oldName, Profile profile)
+    {
+        lock (_gate)
+            foreach (var entry in _entries.Values)
+                if (string.Equals(entry.Session.Profile.Name, oldName, StringComparison.OrdinalIgnoreCase))
+                    entry.Session.Profile = profile;
+        ProfileRenamed?.Invoke(oldName, profile);
+    }
     public int Count { get { lock (_gate) return _entries.Count; } }
 
     /// <summary>Snapshot for observers such as command-history consumers. Reading it does not claim a session.</summary>
