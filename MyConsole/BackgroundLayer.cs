@@ -31,15 +31,15 @@ public sealed class BackgroundLayer : IDisposable
     public bool HasMedia => _image is not null || _video is not null;
 
     /// <summary>Why a configured image or video is not showing, or null.</summary>
-    public string? Problem { get; private set; }
+    public string? Problem => _imageProblem ?? (_video?.Error is { } error ? $"Background video: {error}" : _videoProblem);
+    private string? _imageProblem, _videoProblem;
 
     public void Apply(Profile profile)
     {
-        string? problem = null;
-
         // ---- image ----
-        if (profile.Image?.Path != _imageConfig?.Path)
+        if (profile.Image?.Path != _imageConfig?.Path || (_imageProblem is not null && File.Exists(profile.Image?.Path)))
         {
+            _imageProblem = null;
             _image?.Dispose();
             _image = null;
             if (profile.Image is { } img)
@@ -47,7 +47,7 @@ public sealed class BackgroundLayer : IDisposable
                 try { _image = new Bitmap(img.Path); }
                 catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
                 {
-                    problem = $"Background image: {(File.Exists(img.Path) ? "unsupported or unreadable file" : "file not found")} ({img.Path})";
+                    _imageProblem = $"Background image: {(File.Exists(img.Path) ? "unsupported or unreadable file" : "file not found")} ({img.Path})";
                 }
             }
         }
@@ -57,9 +57,10 @@ public sealed class BackgroundLayer : IDisposable
         if (profile.Video?.Path != _videoConfig?.Path)
         {
             StopVideo();
+            _videoProblem = null;
             if (profile.Video is { } vid)
             {
-                if (!VideoPlayer.IsSupported) problem ??= "Background video is only supported on macOS for now.";
+                if (!VideoPlayer.IsSupported) _videoProblem = "Background video is only supported on macOS for now.";
                 else
                 {
                     var player = VideoPlayer.Create(vid.Path);
@@ -70,9 +71,6 @@ public sealed class BackgroundLayer : IDisposable
             }
         }
         _videoConfig = profile.Video;
-
-        Problem = problem;
-        if (_video?.Error is { } err) Problem = $"Background video: {err}";
     }
 
     private void OnFrame()
@@ -102,7 +100,6 @@ public sealed class BackgroundLayer : IDisposable
                 UploadFrame();
                 if (_videoBitmap is not null)
                     DrawFitted(ctx, _videoBitmap, new Rect(_videoBitmap.Size), bounds, vc);
-                if (_video.Error is { } err) Problem = $"Background video: {err}";
             }
         }
     }
