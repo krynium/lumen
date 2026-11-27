@@ -34,7 +34,7 @@ public sealed partial class ScreenBuffer
             var end = wraps ? wrap!.Used : ContentLength(row);
             if (line == last && lastCol < end) end = lastCol + 1;
             for (var c = line == first ? firstCol : 0; c < end; c++)
-                if (!row[c].Attrs.HasFlag(CellAttrs.Continuation)) text.Append(row[c].Char.ToString());
+                if (!row[c].Attrs.HasFlag(CellAttrs.Continuation)) text.Append(row[c].Text);
             if (!wraps && line < last) text.Append('\n');
         }
         return text.ToString();

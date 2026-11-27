@@ -40,7 +40,7 @@ public sealed partial class TerminalControl
 
     private static readonly string[] AsciiCells = Enumerable.Range(0, 128).Select(c => ((char)c).ToString()).ToArray();
 
-    private readonly record struct VisibleCell(System.Text.Rune Char, Color Fg, Color Bg, CellAttrs Attrs);
+    private readonly record struct VisibleCell(System.Text.Rune Char, string? Grapheme, Color Fg, Color Bg, CellAttrs Attrs);
 
     private sealed class PreparedRow(int columns)
     {
@@ -245,7 +245,7 @@ public sealed partial class TerminalControl
                 {
                     var cell = buf.CellAtLine(line, c);
                     var (fg, bg, attrs) = Style(cell, line, c, c == cursorCol);
-                    var visible = new VisibleCell(cell.Char, fg, bg, attrs);
+                    var visible = new VisibleCell(cell.Char, cell.Grapheme, fg, bg, attrs);
                     if (row.Cells[c] == visible) continue;
                     row.Cells[c] = visible;
                     changed = true;
@@ -273,7 +273,7 @@ public sealed partial class TerminalControl
             bool hasInk = false;
             do
             {
-                hasInk |= row.Cells[c].Char.Value != ' ';
+                hasInk |= row.Cells[c].Char.Value != ' ' || row.Cells[c].Grapheme is not null;
                 c++;
             }
             while (c < row.Cells.Length && row.Cells[c].Fg == first.Fg &&
@@ -287,7 +287,7 @@ public sealed partial class TerminalControl
             for (int i = 0; i < cells.Length; i++)
             {
                 var ch = row.Cells[start + i].Char;
-                cells[i] = ch.IsAscii ? AsciiCells[ch.Value] : ch.ToString();
+                cells[i] = row.Cells[start + i].Grapheme ?? (ch.IsAscii ? AsciiCells[ch.Value] : ch.ToString());
             }
             row.Runs.Add(new StyledRun(string.Concat(cells), cells, x, y, width, first.Fg, first.Attrs, r, start));
         }

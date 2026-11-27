@@ -103,8 +103,38 @@ public sealed partial class ScreenBuffer
     public void Print(Rune r)
     {
         var width = CharWidth.Of(r);
-        if (width == 0) return;                               // combining marks are not drawn on their own
+        if (!r.IsAscii && TryExtendGrapheme(r, width)) return;
+        if (width == 0) return;
+        PutCell(new Cell { Char = r, Written = true, Fg = PenFg, Bg = PenBg, Attrs = PenAttrs, Link = PenLink }, width);
+    }
 
+    private bool TryExtendGrapheme(Rune rune, int width)
+    {
+        var row = _grid[CursorRow];
+        int at = _wrapPending ? CursorCol : CursorCol - 1;
+        if (at >= 0 && row[at].Attrs.HasFlag(CellAttrs.Continuation)) at--;
+        if (at < 0 || !row[at].Written) return false;
+        var cell = row[at];
+        if (width != 0 && cell.Char.IsAscii && cell.Grapheme is null &&
+            Rune.GetUnicodeCategory(rune) != System.Globalization.UnicodeCategory.SpacingCombiningMark) return false;
+        var combined = cell.Text + rune.ToString();
+        if (System.Globalization.StringInfo.GetNextTextElementLength(combined) != combined.Length) return false;
+        // Keep a pathological stream of combining marks from growing a single cell without bound.
+        if (combined.Length > 256) return true;
+        cell.Grapheme = combined;
+        bool expands = !cell.Attrs.HasFlag(CellAttrs.Wide) && (width == 2 || rune.Value is 0xFE0F or 0x20E3 || rune.Value is >= 0x1F1E6 and <= 0x1F1FF);
+        if (expands && (AutoWrap || at < Cols - 1))
+        {
+            CursorCol = at;
+            _wrapPending = false;
+            PutCell(cell, 2);
+        }
+        else row[at] = cell;
+        return true;
+    }
+
+    private void PutCell(Cell cell, int width)
+    {
         if (_wrapPending)
         {
             WrapLine(Cols);
@@ -119,9 +149,10 @@ public sealed partial class ScreenBuffer
 
         var row = _grid[CursorRow];
         ClearWideHalves(row, CursorCol, width);
-        row[CursorCol] = new Cell { Char = r, Written = true, Fg = PenFg, Bg = PenBg, Attrs = PenAttrs | (width == 2 ? CellAttrs.Wide : 0), Link = PenLink };
+        if (width == 2) cell.Attrs |= CellAttrs.Wide;
+        row[CursorCol] = cell;
         if (width == 2 && Cols > 1)
-            row[CursorCol + 1] = new Cell { Char = new Rune(' '), Fg = PenFg, Bg = PenBg, Attrs = PenAttrs | CellAttrs.Continuation, Link = PenLink };
+            row[CursorCol + 1] = new Cell { Char = new Rune(' '), Fg = cell.Fg, Bg = cell.Bg, Attrs = cell.Attrs & ~CellAttrs.Wide | CellAttrs.Continuation, Link = cell.Link };
 
         var next = CursorCol + width;
         if (next < Cols) CursorCol = next;
