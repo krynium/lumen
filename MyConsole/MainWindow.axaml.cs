@@ -425,6 +425,25 @@ public partial class MainWindow : Window
 
     private SettingsView? _settingsView;
     private bool _draggingDock;
+    private double _preferredDockWidth = 440, _preferredDockHeight = 420;
+    private bool StackSettings => BodyGrid.Bounds.Width < 680;
+
+    private void FitSettingsDock()
+    {
+        var size = BodyGrid.Bounds.Size;
+        var stacked = StackSettings;
+        Grid.SetColumn(SettingsDock, stacked ? 0 : 1);
+        Grid.SetRow(SettingsDock, stacked ? 1 : 0);
+        SettingsDock.Width = stacked ? double.NaN : Math.Clamp(_preferredDockWidth, 340, Math.Max(340, size.Width * 0.70));
+        SettingsDock.Height = stacked ? Math.Min(_preferredDockHeight, Math.Max(0, size.Height * 0.72)) : double.NaN;
+        SettingsDock.BorderThickness = stacked ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
+        DockGrip.HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        DockGrip.VerticalAlignment = stacked ? VerticalAlignment.Top : VerticalAlignment.Stretch;
+        DockGrip.Width = stacked ? double.NaN : 6;
+        DockGrip.Height = stacked ? 6 : double.NaN;
+        DockGrip.Margin = stacked ? new Thickness(0, -3, 0, 0) : new Thickness(-3, 0, 0, 0);
+        DockGrip.Cursor = new Cursor(stacked ? StandardCursorType.SizeNorthSouth : StandardCursorType.SizeWestEast);
+    }
 
     /// <summary>Toggles the settings panel that docks beside the terminal.</summary>
     private void OpenSettings()
@@ -436,15 +455,19 @@ public partial class MainWindow : Window
             _settingsView.Saved += OnSettingsSaved;
             _settingsView.CloseRequested += CloseSettings;
             SettingsHost.Content = _settingsView;
+            BodyGrid.SizeChanged += (_, _) => { if (SettingsDock.IsVisible) FitSettingsDock(); };
             DockGrip.PointerPressed += (_, e) => { _draggingDock = true; e.Pointer.Capture(DockGrip); };
             DockGrip.PointerReleased += (_, e) => { _draggingDock = false; e.Pointer.Capture(null); };
             DockGrip.PointerMoved += (_, e) =>
             {
                 if (!_draggingDock) return;
-                var x = e.GetPosition(BodyGrid).X;
-                SettingsDock.Width = Math.Clamp(BodyGrid.Bounds.Width - x, 340, Math.Max(340, BodyGrid.Bounds.Width * 0.7));
+                var point = e.GetPosition(BodyGrid);
+                if (StackSettings) _preferredDockHeight = Math.Max(160, BodyGrid.Bounds.Height - point.Y);
+                else _preferredDockWidth = Math.Max(340, BodyGrid.Bounds.Width - point.X);
+                FitSettingsDock();
             };
         }
+        FitSettingsDock();
         SettingsDock.IsVisible = true;
         if (_active?.Profile is { } profile) _settingsView.SelectProfile(profile.Name);
         Dispatcher.UIThread.Post(() => { if (SettingsDock.IsVisible) _settingsView.FocusNavigation(); }, DispatcherPriority.Loaded);

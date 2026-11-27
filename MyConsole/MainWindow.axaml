@@ -56,7 +56,7 @@
                     <TextBlock Text="Broadcasting input to all panes" VerticalAlignment="Center" Foreground="#FFE1A8" />
                 </DockPanel>
             </Border>
-            <Grid x:Name="BodyGrid" ColumnDefinitions="*,Auto">
+            <Grid x:Name="BodyGrid" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
                 <Grid x:Name="TerminalArea" ClipToBounds="True">
                     <Grid x:Name="TerminalHost" Background="#1E1E1E" />
                     <!-- Find bar: top-right of the terminal, like a browser's. -->
