@@ -41,68 +41,109 @@ public sealed partial class TerminalControl
         return text.ToString();
     }
 
-    /// <summary>Searches the whole history (case-insensitive) and jumps to a match. Returns the number of matches and the current one.</summary>
+    private HistorySearch? _historySearch;
+    private System.Threading.CancellationTokenSource? _findCancellation;
+    internal bool IsFinding => _findCancellation is not null;
+    private long _matchBase;
+
     public (int Count, int Current) Find(string query, bool forward, bool restart, bool matchCase = false, bool regex = false, bool preserveCurrent = false)
     {
-        var emu = _session?.Emulator;
-        if (emu is null || query.Length == 0) { ClearFind(); return (0, 0); }
+        if (_session?.Emulator is not { } emu || query.Length == 0) { ClearFind(); return default; }
+        if (!restart) return Navigate(emu, forward);
+        CancelSearch();
+        var search = IndexFor(query, matchCase, regex);
+        var scan = Scan(emu, search, default);
+        return ApplyMatches(emu, scan.Result, scan.FirstLine, preserveCurrent);
+    }
 
-        if (restart)
+    internal async System.Threading.Tasks.Task<(int Count, int Current)> FindAsync(string query, bool forward, bool restart,
+        bool matchCase, bool regex, bool preserveCurrent)
+    {
+        if (_session?.Emulator is not { } emu || query.Length == 0) { ClearFind(); return default; }
+        if (!restart && !IsFinding) return Navigate(emu, forward);
+        CancelSearch();
+        using var pending = new System.Threading.CancellationTokenSource();
+        _findCancellation = pending;
+        var search = IndexFor(query, matchCase, regex);
+        try
         {
-            var list = new List<(int Line, int Col, int Len)>();
-            Regex? pattern = null;
-            FindError = null;
-            if (regex)
-            {
-                try { pattern = new Regex(query, matchCase ? RegexOptions.None : RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200)); }
-                catch (ArgumentException e) { FindError = e.Message; }
-            }
-            var comparison = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-            lock (emu.SyncRoot)
-            {
-                var buf = emu.Buffer;
-                var columns = new List<int>(buf.Cols);
-                for (var line = 0; line < buf.ScrollbackCount + buf.Rows && (!regex || pattern is not null); line++)
-                {
-                    var text = LineText(buf, line, columns);
-                    void AddMatch(int index, int length)
-                    {
-                        var first = columns[index];
-                        var last = columns[index + length - 1];
-                        var width = buf.CellAtLine(line, last).Attrs.HasFlag(CellAttrs.Wide) ? 2 : 1;
-                        list.Add((line, first, last + width - first));
-                    }
-                    if (pattern is not null)
-                    {
-                        try
-                        {
-                            foreach (Match m in pattern.Matches(text))
-                                if (m.Length > 0) AddMatch(m.Index, m.Length);
-                        }
-                        catch (RegexMatchTimeoutException) { list.Clear(); FindError = "The expression took too long to evaluate."; break; }
-                        continue;
-                    }
-                    for (var i = text.IndexOf(query, comparison); i >= 0; i = text.IndexOf(query, i + query.Length, comparison))
-                        AddMatch(i, query.Length);
-                }
-            }
-            var previous = preserveCurrent && _matchIndex >= 0 && _matchIndex < _matchList.Count ? list.IndexOf(_matchList[_matchIndex]) : -1;
-            _matchList = list;
-            _matchesByLine = list.GroupBy(m => m.Line).ToDictionary(g => g.Key, g => g.Select(m => (m.Col, m.Len)).ToList());
-            _matchIndex = previous >= 0 ? previous : list.Count - 1;                       // start from the newest match, like most terminals
+            var scan = await System.Threading.Tasks.Task.Run(() => Scan(emu, search, pending.Token), pending.Token);
+            if (pending.IsCancellationRequested || IsClosed) return default;
+            var result = ApplyMatches(emu, scan.Result, scan.FirstLine, preserveCurrent);
+            return restart ? result : Navigate(emu, forward);
         }
-        else if (_matchList.Count > 0)
-        {
-            _matchIndex = (_matchIndex + (forward ? 1 : -1) + _matchList.Count) % _matchList.Count;
-        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { return default; }
+        finally { if (_findCancellation == pending) _findCancellation = null; }
+    }
 
-        if (!preserveCurrent && _matchIndex >= 0 && _matchIndex < _matchList.Count) RevealLine(emu, _matchList[_matchIndex].Line);
+    private void CancelSearch()
+    {
+        _findCancellation?.Cancel();
+        _findCancellation = null;
+    }
+
+    private HistorySearch IndexFor(string query, bool matchCase, bool regex)
+    {
+        if (_historySearch?.IsQuery(query, matchCase, regex) != true) _historySearch = new(query, matchCase, regex);
+        return _historySearch;
+    }
+
+    private static (HistorySearch.Result Result, long FirstLine) Scan(TerminalEmulator emu, HistorySearch search, System.Threading.CancellationToken token)
+    {
+        lock (search)
+        {
+            token.ThrowIfCancellationRequested();
+            ScreenBuffer.SnapshotRow[] rows;
+            long first;
+            lock (emu.SyncRoot) { rows = emu.Buffer.SnapshotRows(); first = emu.Buffer.Trimmed; }
+            return (search.Search(rows, token), first);
+        }
+    }
+
+    private (int Count, int Current) ApplyMatches(TerminalEmulator emu, HistorySearch.Result result, long firstLine, bool preserve)
+    {
+        var previous = _matchIndex >= 0 && _matchIndex < _matchList.Count ? _matchList[_matchIndex] : default;
+        var oldBase = _matchBase;
+        lock (emu.SyncRoot) _matchBase = emu.Buffer.Trimmed;
+        var dropped = (int)Math.Clamp(_matchBase - firstLine, 0, int.MaxValue);
+        _matchList = [];
+        _matchesByLine = [];
+        _matchIndex = -1;
+        FindError = result.Error;
+        foreach (var match in result.Matches)
+        {
+            var start = match[0];
+            if (start.Row < dropped) continue;
+            int index = _matchList.Count;
+            _matchList.Add((start.Row - dropped, start.Column, start.Length));
+            if (preserve && oldBase + previous.Line == firstLine + start.Row && previous.Col == start.Column && previous.Len == start.Length)
+                _matchIndex = index;
+            foreach (var segment in match)
+            {
+                var row = segment.Row - dropped;
+                if (!_matchesByLine.TryGetValue(row, out var hits)) _matchesByLine[row] = hits = [];
+                hits.Add((segment.Column, segment.Length, index));
+            }
+        }
+        if (_matchIndex < 0) _matchIndex = _matchList.Count - 1;
+        if (!preserve && _matchIndex >= 0) RevealLine(emu, _matchList[_matchIndex].Line);
         Repaint();
-        return (_matchList.Count, _matchList.Count == 0 ? 0 : _matchIndex + 1);
+        return (_matchList.Count, _matchIndex + 1);
+    }
+
+    private (int Count, int Current) Navigate(TerminalEmulator emu, bool forward)
+    {
+        if (_matchList.Count == 0) return default;
+        _matchIndex = (_matchIndex + (forward ? 1 : -1) + _matchList.Count) % _matchList.Count;
+        RevealLine(emu, _matchList[_matchIndex].Line);
+        Repaint();
+        return (_matchList.Count, _matchIndex + 1);
     }
 
     public void ClearFind()
     {
+        CancelSearch();
+        _historySearch = null;
         FindError = null;
         if (_matchesByLine is null && _matchList.Count == 0) return;
         _matchesByLine = null;

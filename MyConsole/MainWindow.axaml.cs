@@ -1342,7 +1342,9 @@ public partial class MainWindow : Window
         _active?.Terminal?.Focus();
     }
 
-    private void RunFind(bool forward, bool restart, bool preserveCurrent = false)
+    private int _findRequest;
+
+    private async void RunFind(bool forward, bool restart, bool preserveCurrent = false)
     {
         if (_active?.Terminal is not { } terminal) return;
         if (_findTarget != terminal)
@@ -1352,7 +1354,10 @@ public partial class MainWindow : Window
             restart = true;
         }
         var query = FindBox.Text ?? "";
-        var (count, current) = terminal.Find(query, forward, restart, FindCase.IsChecked == true, FindRegex.IsChecked == true, preserveCurrent);
+        if (preserveCurrent && terminal.IsFinding) { QueueFindRefresh(terminal); return; }
+        var request = ++_findRequest;
+        var (count, current) = await terminal.FindAsync(query, forward, restart, FindCase.IsChecked == true, FindRegex.IsChecked == true, preserveCurrent);
+        if (request != _findRequest || _findTarget != terminal || !FindBar.IsVisible) return;
         FindCount.Text = terminal.FindError is not null ? "Regex error" : query.Length == 0 ? "" : count == 0 ? "No matches" : $"{current} of {count}";
         ToolTip.SetTip(FindCount, terminal.FindError);
         Avalonia.Automation.AutomationProperties.SetHelpText(FindBox, terminal.FindError ?? "");

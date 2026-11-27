@@ -330,10 +330,10 @@ public sealed partial class TerminalControl
         if (IsSelected(line, c))
             return (Colors.White, SelectionColor, cell.Attrs & ~CellAttrs.Inverse);
         if (_matchesByLine is not null && _matchesByLine.TryGetValue(line, out var hits))
-            foreach (var (col, len) in hits)
+            foreach (var (col, len, index) in hits)
                 if (c >= col && c < col + len)
                 {
-                    var current = _matchIndex >= 0 && _matchList[_matchIndex] == (line, col, len);
+                    var current = _matchIndex == index;
                     return (Colors.Black, current ? Color.FromRgb(0xFF, 0x96, 0x32) : Color.FromRgb(0xE6, 0xD1, 0x4A), cell.Attrs & ~CellAttrs.Inverse);
                 }
         var fg = TerminalPalette.Resolve(cell.Fg, _defaultFg, _ansi);

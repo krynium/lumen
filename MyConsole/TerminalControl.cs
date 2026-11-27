@@ -69,7 +69,7 @@ public sealed partial class TerminalControl : Control
     private bool _cursorOn = true;
     private readonly Avalonia.Threading.DispatcherTimer _blinkTimer = new() { Interval = TimeSpan.FromMilliseconds(530) };
     private DateTime _bellUntil;
-    private Dictionary<int, List<(int Col, int Len)>>? _matchesByLine;
+    private Dictionary<int, List<(int Col, int Len, int Index)>>? _matchesByLine;
     private List<(int Line, int Col, int Len)> _matchList = [];
     private int _matchIndex = -1;
     private static readonly Regex UrlPattern = new(@"https?://[^\s<>""'`]+", RegexOptions.Compiled);
@@ -311,6 +311,7 @@ public sealed partial class TerminalControl : Control
     {
         if (IsClosed) return;
         IsClosed = true;
+        ClearFind();
         var session = _session;
         _session = null;
         if (session is not null)

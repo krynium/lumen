@@ -12,7 +12,7 @@ public sealed partial class ScreenBuffer
 
     private void SetWrap(Cell[] row, int length) => _wraps.AddOrUpdate(row, new Wrap(length));
 
-    private static int ContentLength(Cell[] row)
+    private static int ContentLength(ReadOnlySpan<Cell> row)
     {
         var end = row.Length;
         while (end > 0)
@@ -22,6 +22,25 @@ public sealed partial class ScreenBuffer
             end--;
         }
         return end;
+    }
+
+    public readonly record struct SnapshotRow(ReadOnlyMemory<Cell> Cells, int WrapLength)
+    {
+        public ReadOnlySpan<Cell> TextCells => Cells.Span[..(WrapLength >= 0 ? WrapLength : ContentLength(Cells.Span))];
+    }
+
+    // Call under the emulator lock. Scrollback rows have left the mutable grid and can be shared.
+    public SnapshotRow[] SnapshotRows()
+    {
+        var rows = new SnapshotRow[_scrollback.Count + Rows];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            bool history = i < _scrollback.Count;
+            var row = history ? _scrollback[i] : _grid[i - _scrollback.Count];
+            var wrap = _wraps.TryGetValue(row, out var boundary) ? boundary.Used : -1;
+            rows[i] = new SnapshotRow(history ? row : (Cell[])row.Clone(), wrap);
+        }
+        return rows;
     }
 
     public string ReadText(int first, int last, int firstCol = 0, int lastCol = int.MaxValue)
