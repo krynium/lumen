@@ -1223,7 +1223,7 @@ public partial class MainWindow : Window
     {
         void FitFind()
         {
-            var width = Math.Clamp(Root.Bounds.Width - 24, 1, 480);
+            var width = Math.Clamp(TerminalArea.Bounds.Width - 24, 1, 480);
             FindBar.Width = width;
             bool stacked = width < 435;
             Grid.SetColumnSpan(FindBox, stacked ? 2 : 1);
@@ -1231,7 +1231,7 @@ public partial class MainWindow : Window
             Grid.SetColumnSpan(FindTools, stacked ? 2 : 1);
             Grid.SetRow(FindTools, stacked ? 1 : 0);
         }
-        Root.SizeChanged += (_, _) => FitFind();
+        TerminalArea.SizeChanged += (_, _) => FitFind();
         FitFind();
         FindBox.TextChanged += (_, _) => RunFind(forward: true, restart: true);
         FindCase.IsCheckedChanged += (_, _) => RunFind(forward: true, restart: true);
