@@ -176,6 +176,7 @@ public partial class MainWindow : Window
         panes.ActiveChanged += terminal =>
         {
             tab.Profile = terminal.Profile;
+            if (tab == _active && FindBar.IsVisible) RunFind(true, true);
             tab.Title = string.IsNullOrWhiteSpace(terminal.LastTitle) ? terminal.Profile.Name : terminal.LastTitle;
             tab.Label.Text = tab.Title;
             if (tab == _active && IsActive) terminal.Activity.Acknowledge();
@@ -1222,6 +1223,7 @@ public partial class MainWindow : Window
 
     // ---- find bar ----
 
+    private TerminalControl? _findTarget;
     private readonly DispatcherTimer _findRefresh = new() { Interval = TimeSpan.FromMilliseconds(180) };
 
     private void QueueFindRefresh(TerminalControl pane)
@@ -1275,13 +1277,21 @@ public partial class MainWindow : Window
     {
         if (!FindBar.IsVisible) return;
         FindBar.IsVisible = false;
-        _active?.Terminal?.ClearFind();
+        _findRefresh.Stop();
+        _findTarget?.ClearFind();
+        _findTarget = null;
         _active?.Terminal?.Focus();
     }
 
     private void RunFind(bool forward, bool restart, bool preserveCurrent = false)
     {
         if (_active?.Terminal is not { } terminal) return;
+        if (_findTarget != terminal)
+        {
+            _findTarget?.ClearFind();
+            _findTarget = terminal;
+            restart = true;
+        }
         var query = FindBox.Text ?? "";
         var (count, current) = terminal.Find(query, forward, restart, FindCase.IsChecked == true, FindRegex.IsChecked == true, preserveCurrent);
         FindCount.Text = query.Length == 0 ? "" : count == 0 ? "No matches" : $"{current} of {count}";
