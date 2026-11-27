@@ -194,6 +194,7 @@ public sealed partial class SettingsView
             Card("Color overrides", "Override individual colors from the scheme.",
                 SettingRow("Text", null, _fg), SettingRow("Background", null, _bg), SettingRow("Cursor", null, _cursor))
         } };
+        _video.IsEnabled = VideoPlayer.IsSupported;
         var media = new StackPanel { Spacing = 18, Children = { Card("Background image", null, _image),
             Card("Background video", VideoPlayer.IsSupported ? "Loops silently while the tab is visible." : "Video playback is available on macOS.", _video) } };
 
