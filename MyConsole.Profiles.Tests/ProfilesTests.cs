@@ -121,6 +121,18 @@ public class ProfileAppearanceTests
     }
 
     [Fact]
+    public void Explicit_font_sizes_roam_even_when_they_match_the_local_default()
+    {
+        var automatic = new Profile("auto", "shell", []);
+        var chosen = automatic with { Name = "chosen", FontSize = Profile.DefaultFontSize };
+        var json = ProfileFile.Serialize(new ProfileSet([automatic, chosen], automatic.Name));
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var profiles = doc.RootElement.GetProperty("profiles");
+        Assert.False(profiles[0].TryGetProperty("fontSize", out _));
+        Assert.Equal(Profile.DefaultFontSize, profiles[1].GetProperty("fontSize").GetDouble());
+    }
+
+    [Fact]
     public void Bad_appearance_values_are_fixed_with_messages()
     {
         var r = ProfileFile.Parse("""

@@ -25,11 +25,14 @@ namespace MyConsole;
 /// <summary>Draws a <see cref="TerminalSession"/>'s screen and turns keyboard input into bytes for the shell.</summary>
 public sealed partial class TerminalControl : Control
 {
-    private const string FallbackFonts = "FiraCode Nerd Font Mono, JetBrainsMono Nerd Font Mono, MesloLGS NF, Menlo, Consolas, DejaVu Sans Mono, monospace";
+    private const string NerdFonts = "FiraCode Nerd Font Mono, JetBrainsMono Nerd Font Mono, MesloLGS NF";
+    private static readonly string FallbackFonts = OperatingSystem.IsWindows()
+        ? $"Cascadia Mono, Consolas, {NerdFonts}, monospace"
+        : $"{NerdFonts}, Menlo, Consolas, DejaVu Sans Mono, monospace";
 
     /// <summary>Inner padding around the text grid, so glyphs and the cursor don't touch the pane edges.</summary>
-    private static double PadX => Padding;
-    private static double PadY => Math.Round(Padding * 0.75);
+    private double PadX => SnapToPixel(Padding);
+    private double PadY => SnapToPixel(Math.Round(Padding * 0.75));
 
     /// <summary>Space between the text and the pane edge, in pixels (the vertical gap is three quarters of it). Set from Settings.</summary>
     public static double Padding { get; set; } = 8;
@@ -43,6 +46,8 @@ public sealed partial class TerminalControl : Control
     internal bool KeepRunning { get; set; }
     private Color[]? _ansi;                        // the profile's theme colors, or null for the built-in palette
     private double _cellW = 8, _cellH = 17;
+    private PixelSize _cellPixels = new(8, 17);
+    private double _renderScale = 1;
     private int _cols = 80, _rows = 24;
     private int _invalidatePending;
     private Profile _profile = null!;
@@ -148,7 +153,8 @@ public sealed partial class TerminalControl : Control
         _restoreId = restoreId;
         Focusable = true;
         ClipToBounds = true;
-        TextOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
+        TextOptions.SetTextRenderingMode(this, OperatingSystem.IsWindows() ? TextRenderingMode.Antialias : TextRenderingMode.SubpixelAntialias);
+        if (OperatingSystem.IsWindows()) TextOptions.SetBaselinePixelAlignment(this, BaselinePixelAlignment.Aligned);
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DropEvent, OnDrop);
         lock (Live) { Live.RemoveAll(w => !w.TryGetTarget(out _)); Live.Add(new WeakReference<TerminalControl>(this)); }
@@ -234,7 +240,13 @@ public sealed partial class TerminalControl : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (VisualRoot is Window w) { _window = w; w.Activated += OnWindowActivity; w.Deactivated += OnWindowActivity; }
+        if (TopLevel.GetTopLevel(this) is Window w)
+        {
+            _window = w;
+            w.Activated += OnWindowActivity;
+            w.Deactivated += OnWindowActivity;
+            w.ScalingChanged += OnScalingChanged;
+        }
         _layer.SetActive(_shown);
         UpdateEffectTimer();
         MeasureCell();
@@ -270,7 +282,13 @@ public sealed partial class TerminalControl : Control
         base.OnDetachedFromVisualTree(e);
         _blinkTimer.Stop();
         _effectTimer.Stop();
-        if (_window is { } win) { win.Activated -= OnWindowActivity; win.Deactivated -= OnWindowActivity; _window = null; }
+        if (_window is { } win)
+        {
+            win.Activated -= OnWindowActivity;
+            win.Deactivated -= OnWindowActivity;
+            win.ScalingChanged -= OnScalingChanged;
+            _window = null;
+        }
         _layer.SetActive(false);
     }
 
@@ -302,9 +320,12 @@ public sealed partial class TerminalControl : Control
         foreach (var layer in new[] { _text, _above }) { layer.Measure(finalSize); layer.Arrange(new Rect(finalSize)); }
         _frameDirty = true;
         if (_preview is not null) return size;
-        var cols = Math.Max(2, (int)((finalSize.Width - 2 * PadX) / _cellW));
-        var rows = Math.Max(1, (int)((finalSize.Height - 2 * PadY) / _cellH));
-        if (finalSize.Width < _cellW + 2 * PadX || finalSize.Height < _cellH + 2 * PadY) return size;
+        // Count whole device pixels so an exactly fitting row survives fractional display scales.
+        var width = (int)Math.Round((finalSize.Width - 2 * PadX) * _renderScale);
+        var height = (int)Math.Round((finalSize.Height - 2 * PadY) * _renderScale);
+        if (width < _cellPixels.Width || height < _cellPixels.Height) return size;
+        var cols = Math.Max(2, width / _cellPixels.Width);
+        var rows = height / _cellPixels.Height;
 
         if (cols != _cols || rows != _rows)
         {
@@ -409,7 +430,8 @@ public sealed partial class TerminalControl : Control
     {
         if (!_typefaces.TryGetValue((bold, italic), out var tf))
             _typefaces[(bold, italic)] = tf = new Typeface(_font,
-                italic ? FontStyle.Italic : FontStyle.Normal, bold ? FontWeight.Bold : FontWeight.Medium);
+                italic ? FontStyle.Italic : FontStyle.Normal,
+                bold ? FontWeight.Bold : OperatingSystem.IsWindows() ? FontWeight.Normal : FontWeight.Medium);
         return tf;
     }
 
@@ -422,14 +444,27 @@ public sealed partial class TerminalControl : Control
     private FormattedText Format(string text, Typeface tf, IBrush brush) =>
         new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, tf, _fontSize, brush);
 
+    private double SnapToPixel(double value) => Math.Round(value * _renderScale) / _renderScale;
+
+    private void OnScalingChanged(object? sender, EventArgs e)
+    {
+        MeasureCell();
+        InvalidateMeasure();
+        InvalidateArrange();
+        RepaintAll();
+    }
+
     private void MeasureCell()
     {
         var ft = Format("M", TypefaceFor(false, false), Brushes.White);
         // Snap the cell to whole device pixels so glyphs land on the pixel grid instead of being blurred between pixels.
-        var scale = (VisualRoot as TopLevel)?.RenderScaling ?? 2.0;
-        _cellW = Math.Round(ft.WidthIncludingTrailingWhitespace * scale) / scale;
-        _cellH = Math.Ceiling(ft.Height * scale) / scale;
-        if (_session is { } session) session.Emulator.CellPixels = ((int)Math.Round(_cellW * scale), (int)Math.Round(_cellH * scale));
+        _renderScale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+        var width = Math.Max(1, (int)Math.Round(ft.WidthIncludingTrailingWhitespace * _renderScale));
+        var height = Math.Max(1, (int)Math.Ceiling(ft.Height * _renderScale));
+        _cellPixels = new PixelSize(width, height);
+        _cellW = width / _renderScale;
+        _cellH = height / _renderScale;
+        if (_session is { } session) session.Emulator.CellPixels = (width, height);
     }
 
     private IReadOnlyList<IRenderEffect> _effects = [];

@@ -118,10 +118,10 @@ public static partial class ProfileFile
 
     private static double FontSize(double? value, string label, List<string> messages)
     {
-        if (value is null) return Profile.DefaultFontSize;
+        if (value is null) return double.NaN;
         if (value is >= Profile.MinFontSize and <= Profile.MaxFontSize) return value.Value;
         messages.Add($"{label}: \"fontSize\" must be between {Profile.MinFontSize} and {Profile.MaxFontSize}; using {Profile.DefaultFontSize}.");
-        return Profile.DefaultFontSize;
+        return double.NaN;
     }
 
     private static BackgroundMedia? Media(MediaDto? d, string field, string label, List<string> messages)
@@ -172,7 +172,7 @@ public static partial class ProfileFile
             Foreground = p.Foreground,
             Env = p.Env?.ToDictionary(kv => kv.Key, kv => kv.Value),
             FontFamily = p.FontFamily,
-            FontSize = Math.Abs(p.FontSize - Profile.DefaultFontSize) < 0.001 ? null : p.FontSize,
+            FontSize = p.ConfiguredFontSize,
             CursorColor = p.CursorColor,
             Image = ToDto(p.Image),
             Video = ToDto(p.Video),

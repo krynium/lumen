@@ -11,7 +11,7 @@ public sealed record Profile(
     string? Foreground = null,
     IReadOnlyDictionary<string, string>? Env = null,
     string? FontFamily = null,
-    double FontSize = Profile.DefaultFontSize,
+    double FontSize = double.NaN,
     string? CursorColor = null,
     BackgroundMedia? Image = null,
     BackgroundMedia? Video = null,
@@ -20,7 +20,11 @@ public sealed record Profile(
     double? EffectStrength = null)
 {
     public const string DefaultAccent = "#8E9AAF";
-    public const double DefaultFontSize = 14;
+    // Avalonia measures in DIPs. Windows Terminal's 12 pt corresponds to 16 DIPs.
+    public static double DefaultFontSize => OperatingSystem.IsWindows() ? 16 : 14;
+    private readonly double _fontSize = FontSize;
+    internal double? ConfiguredFontSize => double.IsNaN(_fontSize) ? null : _fontSize;
+    public double FontSize { get => ConfiguredFontSize ?? DefaultFontSize; init => _fontSize = value; }
     public const double MinFontSize = 6, MaxFontSize = 72;
 }
 

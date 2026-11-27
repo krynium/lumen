@@ -47,7 +47,7 @@ public sealed class SettingsView : UserControl
     private readonly TextBox _args = new() { AcceptsReturn = true, MinHeight = 34, MaxHeight = 90, PlaceholderText = "one argument per line" };
     private readonly TextBox _cwd = new() { MinHeight = 30, PlaceholderText = "home folder" };
     private readonly ColorField _accent = new(Color.Parse(Profile.DefaultAccent));
-    private readonly AutoCompleteBox _font = new() { MinHeight = 30, MinWidth = 260, PlaceholderText = "default (Menlo / Consolas)", FilterMode = AutoCompleteFilterMode.Contains, MinimumPrefixLength = 0 };
+    private readonly AutoCompleteBox _font = new() { MinHeight = 30, MinWidth = 260, PlaceholderText = OperatingSystem.IsWindows() ? "Default (Cascadia Mono / Consolas)" : "Default terminal font", FilterMode = AutoCompleteFilterMode.Contains, MinimumPrefixLength = 0 };
     private readonly NumericUpDown _size = new() { HorizontalAlignment = HorizontalAlignment.Left, Minimum = (decimal)Profile.MinFontSize, Maximum = (decimal)Profile.MaxFontSize, Increment = 1, FormatString = "0.#", Width = 130 };
     private readonly ColorField _fg = new(TerminalPalette.DefaultForeground);
     private readonly ColorField _bg = new(TerminalPalette.DefaultBackground);

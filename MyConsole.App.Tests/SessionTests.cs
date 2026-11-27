@@ -61,6 +61,41 @@ public class SessionTests
         : new Profile("test", "/bin/sh", ["-i"]);
 
     [Fact]
+    public async Task Moving_a_live_terminal_between_displays_updates_the_pixel_and_character_grids()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(SessionTests));
+        await ui.Dispatch(() =>
+        {
+            using var host = new SessionHost();
+            var panes = new PaneContainer(host, new ShellPane("test"), _ => Shell, false);
+            var window = new Window { Width = 601, Height = 347, Content = panes };
+            try
+            {
+                window.SetRenderScaling(1);
+                window.Show();
+                panes.StartPanes();
+                var emulator = Assert.Single(host.Sessions).Emulator;
+                var initial = emulator.CellPixels;
+                foreach (var scale in new[] { 1.25, 1.5, 2.0, 1.0 })
+                {
+                    window.SetRenderScaling(scale);
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    var (width, height) = emulator.CellPixels;
+                    Assert.InRange(width, initial.Width * scale - 1, initial.Width * scale + 1);
+                    Assert.InRange(height, initial.Height * scale - 2, initial.Height * scale + 1);
+                    var padding = TerminalControl.Padding;
+                    var available = panes.Active.Bounds.Size * scale;
+                    var cols = ((int)Math.Round(available.Width) - 2 * (int)Math.Round(padding * scale)) / width;
+                    var rows = ((int)Math.Round(available.Height) - 2 * (int)Math.Round(Math.Round(padding * 0.75) * scale)) / height;
+                    Assert.Equal((cols, rows), (emulator.Buffer.Cols, emulator.Buffer.Rows));
+                }
+            }
+            finally { panes.CloseAll(); window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Window_restore_reconnects_a_pinned_shell_and_recreates_the_other_split()
     {
         using var ui = HeadlessUnitTestSession.StartNew(typeof(SessionTests));
