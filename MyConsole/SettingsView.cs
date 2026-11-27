@@ -111,9 +111,17 @@ public sealed partial class SettingsView : UserControl
         if (_index < 0) return;
         Edit(p => RememberStrength(p) with { Theme = theme.Name, Effect = null, EffectStrength = null, Foreground = theme.Foreground, Background = theme.Background, CursorColor = theme.Cursor });
         _loading = true;
-        try { _fg.SetValue(theme.Foreground); _bg.SetValue(theme.Background); _cursor.SetValue(theme.Cursor); ShowEffect(_profiles[_index]); }
+        try { ShowColors(_profiles[_index]); ShowEffect(_profiles[_index]); }
         finally { _loading = false; }
         UpdateThemePreview();
+    }
+
+    private void ShowColors(Profile profile)
+    {
+        var theme = Themes.Find(profile.Theme) ?? Themes.Default;
+        _fg.SetValue(profile.Foreground, Color.Parse(theme.Foreground));
+        _bg.SetValue(profile.Background, Color.Parse(theme.Background));
+        _cursor.SetValue(profile.CursorColor, Color.Parse(theme.Cursor));
     }
 
     private Control BuildGeneralPage()
@@ -319,9 +327,7 @@ public sealed partial class SettingsView : UserControl
             _font.Text = p.FontFamily ?? "";
             _size.Value = (decimal)p.FontSize;
             _boldIntenseText.IsChecked = p.BoldIntenseText;
-            _fg.SetValue(p.Foreground);
-            _bg.SetValue(p.Background);
-            _cursor.SetValue(p.CursorColor);
+            ShowColors(p);
             ShowEffect(p);
             _image.SetValue(p.Image);
             _video.SetValue(p.Video);

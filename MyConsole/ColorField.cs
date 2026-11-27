@@ -14,7 +14,7 @@ public sealed class ColorField : StackPanel
     private readonly Border _swatch = new() { Width = 26, Height = 26, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.Parse("#555555")) };
     private readonly TextBox _hex = new() { Width = 92, PlaceholderText = "default", FontFamily = new FontFamily("Menlo, Consolas, monospace"), MinHeight = 30 };
     private readonly ColorView _picker = new() { IsAlphaVisible = false, IsAlphaEnabled = false, IsColorSpectrumVisible = true, IsComponentSliderVisible = true, IsColorPaletteVisible = true, IsColorModelVisible = true, IsHexInputVisible = true, IsAccentColorsVisible = false, Width = 340 };
-    private readonly Color _fallback;
+    private Color _fallback;
     private bool _updating;
 
     /// <summary>Raised with a "#RRGGBB" string, or null when reset to the default. Not raised for typing that is not yet valid.</summary>
@@ -64,8 +64,9 @@ public sealed class ColorField : StackPanel
     public static string Format(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 
     /// <summary>Shows a value without raising <see cref="ValueChanged"/>.</summary>
-    public void SetValue(string? value)
+    public void SetValue(string? value, Color? inherited = null)
     {
+        if (inherited.HasValue) _fallback = inherited.Value;
         _updating = true;
         try { Show(value, updateText: true); }
         finally { _updating = false; }
