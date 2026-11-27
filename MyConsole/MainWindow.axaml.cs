@@ -30,7 +30,7 @@ public partial class MainWindow : Window
     private static readonly IBrush ActiveTextBrush = new SolidColorBrush(Color.Parse("#F0F0F0"));
     private static readonly IBrush InactiveTextBrush = new SolidColorBrush(Color.Parse("#9A9A9A"));
 
-    private const double TabMinWidth = 70, TabMaxWidth = 220;
+    private const double TabMinWidth = 128, TabMaxWidth = 220;
 
     private sealed class TabItem
     {
@@ -99,6 +99,17 @@ public partial class MainWindow : Window
         Closing += (_, _) => { SaveWindowState(); SaveSession(); };
         SetUpFindBar();
 
+        TabListButton.Click += (_, _) =>
+        {
+            var menu = new MenuFlyout();
+            foreach (var tab in _tabs)
+            {
+                var item = new MenuItem { Header = tab.Title, ToggleType = MenuItemToggleType.Radio, IsChecked = tab == _active };
+                item.Click += (_, _) => Activate(tab);
+                menu.Items.Add(item);
+            }
+            menu.ShowAt(TabListButton);
+        };
         NewTabButton.Click += (_, _) => NewTab();
         SettingsButton.Click += (_, _) => OpenSettings();
         ProfilesButton.Click += (_, _) => OpenLauncher();
@@ -299,6 +310,7 @@ public partial class MainWindow : Window
     {
         if (_active != tab) CloseFind();
         _active = tab;
+        RevealActiveTab();
         foreach (var t in _tabs)
         {
             t.Content.IsVisible = t == tab;
@@ -388,7 +400,7 @@ public partial class MainWindow : Window
             t.Dot.Opacity = busy && !_pulse ? 0.3 : 1;
             t.Dot.Width = t.Dot.Height = notices.Length > 0 ? 10 : 8;
             t.Label.FontWeight = notices.Length > 0 || unread ? FontWeight.SemiBold : FontWeight.Normal;
-            ToolTip.SetTip(t.Header, notices.Length > 0 ? string.Join("\n", notices) : unread ? $"{t.Title} — new output" : null);
+            ToolTip.SetTip(t.Header, notices.Length > 0 ? string.Join("\n", notices) : unread ? $"{t.Title} — new output" : t.Title);
             t.Label.Foreground = on ? ActiveTextBrush : InactiveTextBrush;
             t.Close.Foreground = on ? ActiveTextBrush : InactiveTextBrush;
         }
@@ -510,8 +522,18 @@ public partial class MainWindow : Window
         if (_tabs.Count == 0) return;
         var buttons = NewTabButton.Width + NewTabButton.Margin.Left + ProfilesButton.Width + SettingsButton.Width;
         var available = TabStripArea.Bounds.Width - TabBarContent.Margin.Left - buttons - 12;
-        var width = Math.Clamp(available / _tabs.Count, TabMinWidth, TabMaxWidth);
-        foreach (var t in _tabs) t.Header.Width = width - 2;
+        TabListButton.IsVisible = available < _tabs.Count * TabMinWidth && _tabs.Count > 1;
+        if (TabListButton.IsVisible) available -= TabListButton.Width;
+        available = Math.Max(1, available);
+        TabViewport.MaxWidth = available;
+        var width = Math.Clamp(available / _tabs.Count, Math.Min(available, TabMinWidth), TabMaxWidth);
+        foreach (var t in _tabs) t.Header.Width = Math.Max(0, width - 2);
+        RevealActiveTab();
+    }
+
+    private void RevealActiveTab()
+    {
+        Dispatcher.UIThread.Post(() => _active?.Header.BringIntoView(), DispatcherPriority.Loaded);
     }
 
     private void MarkUsed(Profile p)

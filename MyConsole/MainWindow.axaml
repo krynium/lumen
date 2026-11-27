@@ -37,7 +37,11 @@
             <Border x:Name="TabBar" DockPanel.Dock="Top" Height="40" Background="#181818">
                 <Border x:Name="TabStripArea" ClipToBounds="True">
                 <StackPanel x:Name="TabBarContent" Orientation="Horizontal" VerticalAlignment="Bottom">
-                    <StackPanel x:Name="Tabs" Orientation="Horizontal" />
+                    <ScrollViewer x:Name="TabViewport" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="Tabs" Orientation="Horizontal" />
+                    </ScrollViewer>
+                    <Button x:Name="TabListButton" Classes="chrome" Width="28" Height="28" Margin="0,0,0,5"
+                            IsVisible="False" Content="⋯" ToolTip.Tip="All tabs" AutomationProperties.Name="All tabs" />
                     <Button x:Name="NewTabButton" Classes="chrome" Width="32" Height="28"
                             Margin="4,0,0,5" FontSize="18" Content="+" ToolTip.Tip="New tab" />
                     <Button x:Name="ProfilesButton" Classes="chrome" Width="28" Height="28"
