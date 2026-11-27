@@ -8,15 +8,13 @@ using System.Text;
 using MyConsole;
 using MyConsole.Profiles;
 
+[Collection("Avalonia")]
 public class SessionTests
 {
-    public static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<App>().UseHeadless(new AvaloniaHeadlessPlatformOptions());
-
     [Fact]
     public async Task Closing_nested_panes_preserves_the_surviving_shell()
     {
-        using var ui = HeadlessUnitTestSession.StartNew(typeof(SessionTests));
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
         await ui.Dispatch(() =>
         {
             var windows = OperatingSystem.IsWindows();
@@ -63,7 +61,7 @@ public class SessionTests
     [Fact]
     public async Task Moving_a_live_terminal_between_displays_updates_the_pixel_and_character_grids()
     {
-        using var ui = HeadlessUnitTestSession.StartNew(typeof(SessionTests));
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
         await ui.Dispatch(() =>
         {
             using var host = new SessionHost();
@@ -98,7 +96,7 @@ public class SessionTests
     [Fact]
     public async Task Window_restore_reconnects_a_pinned_shell_and_recreates_the_other_split()
     {
-        using var ui = HeadlessUnitTestSession.StartNew(typeof(SessionTests));
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
         await ui.Dispatch(() =>
         {
             using var host = new SessionHost();

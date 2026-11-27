@@ -37,6 +37,7 @@ public sealed partial class TerminalControl : Control
     /// <summary>Space between the text and the pane edge, in pixels (the vertical gap is three quarters of it). Set from Settings.</summary>
     public static double Padding { get; set; } = 8;
 
+    private readonly TerminalTextCache _textCache = new();
     private readonly Dictionary<(bool Bold, bool Italic), Typeface> _typefaces = new();
     private readonly Dictionary<Color, SolidColorBrush> _brushes = new();
     private readonly SessionHost _host;
@@ -158,7 +159,12 @@ public sealed partial class TerminalControl : Control
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DropEvent, OnDrop);
         lock (Live) { Live.RemoveAll(w => !w.TryGetTarget(out _)); Live.Add(new WeakReference<TerminalControl>(this)); }
-        _blinkTimer.Tick += (_, _) => { _cursorOn = !_cursorOn; Repaint(); };
+        _blinkTimer.Tick += (_, _) =>
+        {
+            if (_viewOffset != 0 || _session?.Emulator is not { CursorVisible: true, CursorBlink: true }) return;
+            _cursorOn = !_cursorOn;
+            Repaint();
+        };
         _text = new DrawLayer(RenderText);
         _above = new DrawLayer(RenderAbove);
         VisualChildren.Add(_text);
@@ -256,7 +262,7 @@ public sealed partial class TerminalControl : Control
     protected override void OnGotFocus(FocusChangedEventArgs e)
     {
         base.OnGotFocus(e);
-        RestartBlink();
+        RestartBlink(forceRepaint: true);
         if (_session?.Emulator.FocusReporting == true) _session.Send([0x1B, (byte)'[', (byte)'I']);
     }
 
@@ -269,12 +275,13 @@ public sealed partial class TerminalControl : Control
         Repaint();
     }
 
-    private void RestartBlink()
+    private void RestartBlink(bool forceRepaint = false)
     {
+        bool wasOff = !_cursorOn;
         _cursorOn = true;
         _blinkTimer.Stop();
         if (_preview is null) _blinkTimer.Start();
-        Repaint();
+        if (wasOff || forceRepaint) Repaint();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -311,6 +318,9 @@ public sealed partial class TerminalControl : Control
         }
         _blinkTimer.Stop();
         _effectTimer.Stop();
+        _syncRepaintTimer?.Stop();
+        _rowCache = [];
+        _textCache.Clear();
         _layer.Dispose();
     }
 
@@ -411,6 +421,8 @@ public sealed partial class TerminalControl : Control
         if (_session is { } owner) TitleChanged?.Invoke(owner.Emulator.Title);
     });
 
+    private DispatcherTimer? _syncRepaintTimer;
+
     private void RequestRepaint()
     {
         // Coalesce bursts of output and video frames into one repaint per UI frame.
@@ -418,10 +430,27 @@ public sealed partial class TerminalControl : Control
         Dispatcher.UIThread.Post(() =>
         {
             System.Threading.Interlocked.Exchange(ref _invalidatePending, 0);
-            // A program drawing a whole frame (mode 2026) is not shown half-finished; look again shortly.
-            if (_session?.Emulator.SynchronizedOutput == true) { DispatcherTimer.RunOnce(RequestRepaint, TimeSpan.FromMilliseconds(40)); return; }
-            Repaint();
+            RepaintWhenReady();
         }, DispatcherPriority.Render);
+    }
+
+    private void RepaintWhenReady()
+    {
+        if (IsClosed) return;
+        if (_session?.Emulator.SynchronizedOutput != true)
+        {
+            _syncRepaintTimer?.Stop();
+            Repaint();
+            return;
+        }
+        // A TUI may send many chunks before releasing its synchronized frame. One timer covers
+        // a missing release. A release arriving through the PTY can repaint immediately.
+        if (_syncRepaintTimer is null)
+        {
+            _syncRepaintTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+            _syncRepaintTimer.Tick += (_, _) => RepaintWhenReady();
+        }
+        if (!_syncRepaintTimer.IsEnabled) _syncRepaintTimer.Start();
     }
 
     // ---- rendering ----
@@ -456,6 +485,7 @@ public sealed partial class TerminalControl : Control
 
     private void MeasureCell()
     {
+        _rowCache = [];
         var ft = Format("M", TypefaceFor(false, false), Brushes.White);
         // Snap the cell to whole device pixels so glyphs land on the pixel grid instead of being blurred between pixels.
         _renderScale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
@@ -464,6 +494,7 @@ public sealed partial class TerminalControl : Control
         _cellPixels = new PixelSize(width, height);
         _cellW = width / _renderScale;
         _cellH = height / _renderScale;
+        _textCache.Reset(_fontSize, _cellW);
         if (_session is { } session) session.Emulator.CellPixels = (width, height);
     }
 

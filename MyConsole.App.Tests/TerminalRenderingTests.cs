@@ -1,0 +1,115 @@
+using System.Globalization;
+using System.Text;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using MyConsole;
+using MyConsole.Profiles;
+using MyConsole.Rendering;
+using MyConsole.Sessions;
+using MyConsole.Terminal;
+
+public static class HeadlessApp
+{
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UseSkia()
+        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).WithInterFont();
+}
+
+[Collection("Avalonia")]
+public class TerminalRenderingTests
+{
+    [Fact]
+    public async Task Batched_glyphs_match_individually_positioned_cells_at_fractional_scale()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        await ui.Dispatch(() =>
+        {
+            const string sample = "Hello fi != => 0123456789";
+            const double scale = 1.25, em = 16, width = 12 / scale;
+            var face = new Typeface("fonts:Inter#Inter");
+            var cache = new TerminalTextCache();
+            cache.Reset(em, width);
+            try
+            {
+                var shaped = cache.Get(sample, face, Brushes.White, CellAttrs.None);
+                var grid = Assert.IsType<GlyphRun>(cache.GetGrid(shaped, sample, face));
+                var size = new PixelSize(350, 50);
+                var dpi = new Vector(96 * scale, 96 * scale);
+                using var reference = new RenderTargetBitmap(size, dpi);
+                using var batch = new RenderTargetBitmap(size, dpi);
+                using (var ctx = reference.CreateDrawingContext())
+                {
+                    for (int i = 0; i < sample.Length; i++)
+                    {
+                        var cell = new FormattedText(sample[i].ToString(), CultureInfo.InvariantCulture,
+                            FlowDirection.LeftToRight, face, em, Brushes.White);
+                        ctx.DrawText(cell, new Point(8 + width * i, 8));
+                    }
+                }
+                using (var ctx = batch.CreateDrawingContext())
+                using (ctx.PushTransform(Matrix.CreateTranslation(8, 8)))
+                    ctx.DrawGlyphRun(Brushes.White, grid);
+                Assert.Equal(Png(reference), Png(batch));
+            }
+            finally { cache.Clear(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Retained_rows_match_a_fresh_render_after_edit_search_and_scroll()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        await ui.Dispatch(() =>
+        {
+            var profile = OperatingSystem.IsWindows()
+                ? new Profile("wait", Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/d", "/q", "/c", "set /p wait="])
+                : new Profile("wait", "/bin/sh", ["-c", "read value"]);
+            using var host = new SessionHost();
+            var panes = new PaneContainer(host, new ShellPane(profile.Name), _ => profile, false);
+            var window = new Window { Width = 560, Height = 250, Content = panes };
+            try
+            {
+                window.Show();
+                panes.StartPanes();
+                var pane = panes.Active;
+                var emu = Assert.Single(host.Sessions).Emulator;
+                byte[] Capture()
+                {
+                    pane.Repaint();
+                    using var frame = window.CaptureRenderedFrame()!;
+                    return Png(frame);
+                }
+                byte[] CheckWarmFrame()
+                {
+                    var warm = Capture();
+                    pane.ApplyProfile(profile);
+                    Assert.Equal(warm, Capture());
+                    return warm;
+                }
+                void Output(string vt) => emu.Feed(Encoding.UTF8.GetBytes(vt));
+
+                Output("\e[?25l\e[2J\e[Halpha\r\n\e[44msecond row\e[0m\r\n\e[4m中文\e[0m");
+                var original = CheckWarmFrame();
+                Output("\e[1;1Hbravo");
+                var edited = CheckWarmFrame();
+                Assert.False(original.SequenceEqual(edited));
+                pane.Find("second", true, true);
+                Assert.False(edited.SequenceEqual(CheckWarmFrame()));
+                pane.ClearFind();
+                Assert.Equal(edited, CheckWarmFrame());
+                Output(string.Concat(Enumerable.Repeat("\r\nanother row", emu.Buffer.Rows + 1)));
+                Assert.False(edited.SequenceEqual(CheckWarmFrame()));
+            }
+            finally { panes.CloseAll(); window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    private static byte[] Png(Bitmap bitmap)
+    {
+        using var bytes = new MemoryStream();
+        bitmap.Save(bytes, PngBitmapEncoderOptions.Default);
+        return bytes.ToArray();
+    }
+}

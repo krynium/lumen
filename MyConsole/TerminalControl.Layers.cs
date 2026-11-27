@@ -37,6 +37,20 @@ public sealed partial class TerminalControl
         public override void Render(DrawingContext ctx) => _draw(ctx);
     }
 
+    private static readonly string[] AsciiCells = Enumerable.Range(0, 128).Select(c => ((char)c).ToString()).ToArray();
+
+    private readonly record struct VisibleCell(System.Text.Rune Char, Color Fg, Color Bg, CellAttrs Attrs);
+
+    private sealed class PreparedRow(int columns)
+    {
+        public readonly VisibleCell[] Cells = new VisibleCell[columns];
+        public readonly List<StyledRun> Runs = [];
+        public readonly List<(Rect, Color)> Fills = [];
+    }
+
+    private PreparedRow[] _rowCache = [];
+    private (double X, double Y, double Width, double Height, int Cols) _rowGeometry;
+
     private sealed record PreparedFrame(List<StyledRun> Runs, List<(Rect Rect, Color Color)> Fills, int Version, Size Size);
 
     private readonly DrawLayer _text;
@@ -47,7 +61,7 @@ public sealed partial class TerminalControl
     private bool _backUsesText, _aboveUsesText, _backAnimated, _aboveAnimated;
 
     /// <summary>Content changed (output, selection, cursor, scroll...): repaint the text, and any effect layer that reads the text.</summary>
-    private void Repaint()
+    internal void Repaint()
     {
         _frameDirty = true;
         _text.InvalidateVisual();
@@ -203,40 +217,69 @@ public sealed partial class TerminalControl
             var cols = buf.Cols;
             var top = sb - _viewOffset;                                       // history line shown on screen row 0
 
+            var geometry = (PadX, PadY, _cellW, _cellH, cols);
+            var newGrid = _rowGeometry != geometry || _rowCache.Length != rows;
+            if (newGrid)
+            {
+                _rowGeometry = geometry;
+                _rowCache = new PreparedRow[rows];
+            }
             for (var r = 0; r < rows; r++)
             {
+                var row = _rowCache[r] ??= new PreparedRow(cols);
+                var changed = newGrid;
                 var line = top + r;
-                var y = PadY + r * _cellH;
-                var c = 0;
-                while (c < cols)
+                var cursorCol = showCursor && line == sb + buf.CursorRow ? buf.CursorCol : -1;
+                for (var c = 0; c < cols; c++)
                 {
-                    var start = c;
-                    var (fg, bg, attrs) = Style(buf, line, sb, c, showCursor);
-                    var text = new System.Text.StringBuilder();
-                    var cellTexts = new List<string>();
-                    while (c < cols && Style(buf, line, sb, c, showCursor) == (fg, bg, attrs))
-                    {
-                        var cellHere = buf.CellAtLine(line, c);
-                        var ch = cellHere.Attrs.HasFlag(CellAttrs.Continuation) ? "" : cellHere.Char.ToString();
-                        text.Append(ch);
-                        cellTexts.Add(ch);
-                        c++;
-                    }
-
-                    var x = PadX + start * _cellW;
-                    var width = (c - start) * _cellW;
-                    if (bg != _defaultBg) fills.Add((new Rect(x, y, width + 0.5, _cellH + 0.5), bg));
-
-                    var s = text.ToString();
-                    if (s.AsSpan().Trim(' ').IsEmpty && !attrs.HasFlag(CellAttrs.Underline)) continue;
-
-                    runs.Add(new StyledRun(s, cellTexts, x, y, width, fg, attrs, r, start));
+                    var cell = buf.CellAtLine(line, c);
+                    var (fg, bg, attrs) = Style(cell, line, c, c == cursorCol);
+                    var visible = new VisibleCell(cell.Char, fg, bg, attrs);
+                    if (row.Cells[c] == visible) continue;
+                    row.Cells[c] = visible;
+                    changed = true;
                 }
+                if (changed) PrepareRow(row, r);
+                runs.AddRange(row.Runs);
+                fills.AddRange(row.Fills);
             }
         }
 
         _frameDirty = false;
         return _prepared = new PreparedFrame(runs, fills, ++_frameVersion, Bounds.Size);
+    }
+
+    private void PrepareRow(PreparedRow row, int r)
+    {
+        row.Runs.Clear();
+        row.Fills.Clear();
+        var y = PadY + r * _cellH;
+        for (int c = 0; c < row.Cells.Length;)
+        {
+            int start = c;
+            var first = row.Cells[c];
+            bool continuation = first.Attrs.HasFlag(CellAttrs.Continuation);
+            bool hasInk = false;
+            do
+            {
+                hasInk |= row.Cells[c].Char.Value != ' ';
+                c++;
+            }
+            while (c < row.Cells.Length && row.Cells[c].Fg == first.Fg &&
+                row.Cells[c].Bg == first.Bg && row.Cells[c].Attrs == first.Attrs);
+
+            var x = PadX + start * _cellW;
+            var width = (c - start) * _cellW;
+            if (first.Bg != _defaultBg) row.Fills.Add((new Rect(x, y, width + 0.5, _cellH + 0.5), first.Bg));
+            if (continuation || !hasInk && !first.Attrs.HasFlag(CellAttrs.Underline)) continue;
+            var cells = new string[c - start];
+            for (int i = 0; i < cells.Length; i++)
+            {
+                var ch = row.Cells[start + i].Char;
+                cells[i] = ch.IsAscii ? AsciiCells[ch.Value] : ch.ToString();
+            }
+            row.Runs.Add(new StyledRun(string.Concat(cells), cells, x, y, width, first.Fg, first.Attrs, r, start));
+        }
     }
 
     /// <summary>Paints one text run in <paramref name="color"/>, shifted by <paramref name="offset"/>.</summary>
@@ -245,40 +288,39 @@ public sealed partial class TerminalControl
         var attrs = run.Attrs;
         var brush = attrs.HasFlag(CellAttrs.Dim) ? BrushFor(Color.FromArgb((byte)(color.A * 0x99 / 0xFF), color.R, color.G, color.B)) : BrushFor(color);
         var tf = TypefaceFor(_profile.BoldIntenseText && attrs.HasFlag(CellAttrs.Bold), attrs.HasFlag(CellAttrs.Italic));
-        var decorations = new TextDecorationCollection();
-        if (attrs.HasFlag(CellAttrs.Underline)) decorations.AddRange(TextDecorations.Underline);
-        if (attrs.HasFlag(CellAttrs.Strikethrough)) decorations.AddRange(TextDecorations.Strikethrough);
-
         var origin = new Point(run.X + offset.X, run.Y + offset.Y);
-        var ft = Format(run.Text, tf, brush);
-        // If the font's glyph width differs from our pixel-snapped cell, a run would drift off the grid
-        // (and jump when a selection splits it), so such runs are drawn one cell at a time.
-        var perCell = run.Cells.Count > 1 && Math.Abs(ft.WidthIncludingTrailingWhitespace - run.Width) > 0.2;
-        var halo = _layer.HasMedia && color.A == 0xFF ? BrushFor(Color.FromArgb(0xB0, 0, 0, 0)) : null;   // keeps text readable over bright media
+        var shaped = _textCache.Get(run.Text, tf, brush, attrs);
+        var layout = shaped.Layout;
+        // Use the shaped line when its advances fit. Otherwise keep each glyph at its terminal column.
+        var perCell = run.Cells.Count > 1 && Math.Abs(layout.WidthIncludingTrailingWhitespace - run.Width) > 0.2;
+        var halo = _layer.HasMedia && color.A == 0xFF ? BrushFor(Color.FromArgb(0xB0, 0, 0, 0)) : null;
         if (!perCell)
         {
-            if (decorations.Count > 0) ft.SetTextDecorations(decorations);
-            if (halo is not null) ctx.DrawText(Format(run.Text, tf, halo), origin + new Vector(1, 1));
-            ctx.DrawText(ft, origin);
+            if (halo is not null) _textCache.Get(run.Text, tf, halo, CellAttrs.None).Layout.Draw(ctx, origin + new Vector(1, 1));
+            layout.Draw(ctx, origin);
+            return;
         }
-        else
+        if ((attrs & (CellAttrs.Underline | CellAttrs.Strikethrough)) == 0 && run.Text.Length == run.Cells.Count &&
+            _textCache.GetGrid(shaped, run.Text, tf) is { } grid)
         {
-            for (var i = 0; i < run.Cells.Count; i++)
-            {
-                if (run.Cells[i] == " " && decorations.Count == 0) continue;
-                var cell = origin + new Vector(i * _cellW, 0);
-                if (halo is not null) ctx.DrawText(Format(run.Cells[i], tf, halo), cell + new Vector(1, 1));
-                var one = Format(run.Cells[i], tf, brush);
-                if (decorations.Count > 0) one.SetTextDecorations(decorations);
-                ctx.DrawText(one, cell);
-            }
+            if (halo is not null)
+                using (ctx.PushTransform(Matrix.CreateTranslation(origin.X + 1, origin.Y + 1))) ctx.DrawGlyphRun(halo, grid);
+            using (ctx.PushTransform(Matrix.CreateTranslation(origin))) ctx.DrawGlyphRun(brush, grid);
+            return;
+        }
+        for (var i = 0; i < run.Cells.Count; i++)
+        {
+            var text = run.Cells[i];
+            if (text.Length == 0 || text == " " && (attrs & (CellAttrs.Underline | CellAttrs.Strikethrough)) == 0) continue;
+            var cell = origin + new Vector(i * _cellW, 0);
+            if (halo is not null) _textCache.Get(text, tf, halo, CellAttrs.None).Layout.Draw(ctx, cell + new Vector(1, 1));
+            _textCache.Get(text, tf, brush, attrs).Layout.Draw(ctx, cell);
         }
     }
 
     /// <summary>Resolves a cell's final colors, applying inverse video and the (block) cursor.</summary>
-    private (Color Fg, Color Bg, CellAttrs Attrs) Style(ScreenBuffer buf, int line, int sb, int c, bool showCursor)
+    private (Color Fg, Color Bg, CellAttrs Attrs) Style(Cell cell, int line, int c, bool isCursor)
     {
-        var cell = buf.CellAtLine(line, c);
         if (IsSelected(line, c))
             return (Colors.White, SelectionColor, cell.Attrs & ~CellAttrs.Inverse);
         if (_matchesByLine is not null && _matchesByLine.TryGetValue(line, out var hits))
@@ -291,7 +333,6 @@ public sealed partial class TerminalControl
         var fg = TerminalPalette.Resolve(cell.Fg, _defaultFg, _ansi);
         var bg = TerminalPalette.Resolve(cell.Bg, _defaultBg, _ansi);
         var inverse = cell.Attrs.HasFlag(CellAttrs.Inverse);
-        var isCursor = showCursor && line == sb + buf.CursorRow && c == buf.CursorCol;
         if (isCursor && _cursorColor is { } cursor)
         {
             // A custom cursor is a solid block of that color with text in whichever of black/white reads best.
