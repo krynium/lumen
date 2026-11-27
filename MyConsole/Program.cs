@@ -1,16 +1,22 @@
 ﻿using Avalonia;
+using Avalonia.Controls;
+using MyConsole.Profiles;
 using System;
 
 namespace MyConsole;
 
 class Program
 {
-    // Initialization code. Don't use any Avalonia, third-party APIs or any
-    // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
-    // yet and stuff might break.
+    internal static InstanceActivation? Instance { get; private set; }
+
     [STAThread]
-    public static void Main(string[] args) => BuildAvaloniaApp()
-        .StartWithClassicDesktopLifetime(args);
+    public static void Main(string[] args)
+    {
+        using var instance = InstanceActivation.Acquire(ProfileStore.DefaultPath);
+        if (instance is null) return;
+        Instance = instance;
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);
+    }
 
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()

@@ -1,5 +1,6 @@
 using Avalonia.Input.Platform;
 using MyConsole.Rendering;
+using MyConsole.Sessions;
 using Avalonia.VisualTree;
 using System;
 using System.Collections.Generic;
@@ -35,7 +36,11 @@ public sealed partial class TerminalControl : Control
 
     private readonly Dictionary<(bool Bold, bool Italic), Typeface> _typefaces = new();
     private readonly Dictionary<Color, SolidColorBrush> _brushes = new();
-    private TerminalSession? _session;
+    private readonly SessionHost _host;
+    private readonly Guid? _restoreId;
+    private SessionAttachment? _session;
+    internal Guid? SessionId => _session?.Session.Id;
+    internal bool KeepRunning { get; set; }
     private Color[]? _ansi;                        // the profile's theme colors, or null for the built-in palette
     private double _cellW = 8, _cellH = 17;
     private int _cols = 80, _rows = 24;
@@ -93,7 +98,7 @@ public sealed partial class TerminalControl : Control
         Dispatcher.UIThread.Post(() =>
         {
             System.Threading.Interlocked.Exchange(ref _outputPending, 0);
-            OutputReceived?.Invoke();
+            if (!IsClosed) OutputReceived?.Invoke();
         }, DispatcherPriority.Background);
     }
 
@@ -135,8 +140,12 @@ public sealed partial class TerminalControl : Control
     /// <summary>The terminal's background; the tab uses it so the active tab blends into the screen.</summary>
     public Color DefaultBackground => _defaultBg;
 
-    public TerminalControl(Profile profile)
+    public TerminalControl(Profile profile) : this(profile, new SessionHost()) { }
+
+    internal TerminalControl(Profile profile, SessionHost host, Guid? restoreId = null)
     {
+        _host = host;
+        _restoreId = restoreId;
         Focusable = true;
         ClipToBounds = true;
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.SubpixelAntialias);
@@ -230,7 +239,6 @@ public sealed partial class TerminalControl : Control
         UpdateEffectTimer();
         MeasureCell();
         InvalidateArrange();
-        Focus();
     }
 
     protected override void OnGotFocus(FocusChangedEventArgs e)
@@ -266,13 +274,23 @@ public sealed partial class TerminalControl : Control
         _layer.SetActive(false);
     }
 
-    internal void CloseSession()
+    internal void CloseSession(bool detach = false)
     {
         if (IsClosed) return;
         IsClosed = true;
         var session = _session;
         _session = null;
-        session?.Dispose();
+        if (session is not null)
+        {
+            session.Session.Changed -= OnSessionOutput;
+            session.Session.Exited -= OnShellExit;
+            session.Emulator.Notification -= OnNotification;
+            session.Emulator.CommandFinished -= OnCommandFinished;
+            session.Emulator.ClipboardWrite -= OnClipboardWrite;
+            session.Emulator.Bell -= OnBell;
+            session.Emulator.TitleChanged -= OnTitleChanged;
+            if (detach) session.Dispose(); else session.Terminate();
+        }
         _blinkTimer.Stop();
         _effectTimer.Stop();
         _layer.Dispose();
@@ -300,13 +318,20 @@ public sealed partial class TerminalControl : Control
         return size;
     }
 
-    internal void StartSession()
+    internal void StartSession(SessionAttachment? attachment = null)
     {
         if (IsClosed || _session is not null) return;
-        TerminalSession session;
         try
         {
-            session = new TerminalSession(_cols, _rows, _profile, startReading: false);
+            attachment ??= _restoreId is { } id ? _host.TryAttach(id) : null;
+            if (attachment is null) _session = _host.Create(_profile, _cols, _rows, ObserveSession);
+            else
+            {
+                _session = attachment;
+                ObserveSession(attachment.Session);
+                if (!string.Equals(_profile.Name, attachment.Session.Profile.Name, StringComparison.OrdinalIgnoreCase))
+                    ApplyProfile(attachment.Session.Profile);
+            }
         }
         catch (Exception e)
         {
@@ -315,28 +340,55 @@ public sealed partial class TerminalControl : Control
             Repaint();
             return;
         }
-        session.Changed += OnSessionOutput;
-        session.Emulator.Notification += (title, body) => Dispatcher.UIThread.Post(() => NotificationRequested?.Invoke(title, body));
-        session.Emulator.CommandFinished += mark => Dispatcher.UIThread.Post(() =>
-            CommandFinished?.Invoke(mark.ExitCode ?? 0, mark.Duration ?? TimeSpan.Zero));
-        session.Emulator.ClipboardWrite += text => Dispatcher.UIThread.Post(async () =>
+        if (_session.Session.Completion.IsCompleted) OnShellExit();
+        if (_session.Emulator.Title.Length > 0) OnTitleChanged();
+        // A reattached terminal can already have a different grid size.
+        if (Bounds.Width >= _cellW + 2 * PadX && Bounds.Height >= _cellH + 2 * PadY)
         {
-            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
-        });
-        session.Emulator.Bell += () => Dispatcher.UIThread.Post(() =>
+            if (_session.Emulator.Buffer.Cols != _cols || _session.Emulator.Buffer.Rows != _rows)
+                _session.Resize(_cols, _rows);
+        }
+        else
         {
-            BellRang?.Invoke();
-            _bellUntil = DateTime.UtcNow.AddMilliseconds(140);
-            Repaint();
-            DispatcherTimer.RunOnce(Repaint, TimeSpan.FromMilliseconds(160));
-        });
-        session.Exited += _ => Dispatcher.UIThread.Post(() => { if (_session == session) ShellExited?.Invoke(); });
-        session.Emulator.TitleChanged += () =>
-            Dispatcher.UIThread.Post(() => TitleChanged?.Invoke(session.Emulator.Title));
-        _session = session;
-        session.StartReading();
-        MeasureCell();                                  // tells the emulator how big a cell is, for inline images
+            _cols = _session.Emulator.Buffer.Cols;
+            _rows = _session.Emulator.Buffer.Rows;
+        }
+        MeasureCell();
+        Repaint();
     }
+
+    private void ObserveSession(TerminalSession session)
+    {
+        session.Changed += OnSessionOutput;
+        session.Exited += OnShellExit;
+        session.Emulator.Notification += OnNotification;
+        session.Emulator.CommandFinished += OnCommandFinished;
+        session.Emulator.ClipboardWrite += OnClipboardWrite;
+        session.Emulator.Bell += OnBell;
+        session.Emulator.TitleChanged += OnTitleChanged;
+    }
+
+    private void OnShellExit() => Dispatcher.UIThread.Post(() => { if (!IsClosed) ShellExited?.Invoke(); });
+    private void OnNotification(string title, string body) =>
+        Dispatcher.UIThread.Post(() => { if (!IsClosed) NotificationRequested?.Invoke(title, body); });
+    private void OnCommandFinished(PromptMark mark) =>
+        Dispatcher.UIThread.Post(() => { if (!IsClosed) CommandFinished?.Invoke(mark.ExitCode ?? 0, mark.Duration ?? TimeSpan.Zero); });
+    private void OnClipboardWrite(string text) => Dispatcher.UIThread.Post(async () =>
+    {
+        if (!IsClosed && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
+    });
+    private void OnBell() => Dispatcher.UIThread.Post(() =>
+    {
+        if (IsClosed) return;
+        BellRang?.Invoke();
+        _bellUntil = DateTime.UtcNow.AddMilliseconds(140);
+        Repaint();
+        DispatcherTimer.RunOnce(Repaint, TimeSpan.FromMilliseconds(160));
+    });
+    private void OnTitleChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        if (_session is { } owner) TitleChanged?.Invoke(owner.Emulator.Title);
+    });
 
     private void RequestRepaint()
     {

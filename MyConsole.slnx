@@ -7,5 +7,6 @@
   <Project Path="MyConsole.Pty/MyConsole.Pty.csproj" />
   <Project Path="MyConsole.Terminal.Tests/MyConsole.Terminal.Tests.csproj" />
   <Project Path="MyConsole.Terminal/MyConsole.Terminal.csproj" />
+  <Project Path="MyConsole.Sessions/MyConsole.Sessions.csproj" />
   <Project Path="MyConsole/MyConsole.csproj" />
 </Solution>

@@ -13,7 +13,8 @@ Updated as work proceeds. `[x]` = built, compiled and tests pass (UI items are n
 - [x] bash shell integration (login shells are started via --rcfile; tested with real bash)
 - [x] PowerShell shell integration (tested with real pwsh 7)
 - [x] Profile rendering speed: frame-time overlay (palette → Toggle Frame Timing); seq 1 200000 takes 3 s with and without effects, no slower than Terminal.app; draw avg 2.5 ms
-- [x] Session restore (tabs + folders in session.json; window size already saved; setting to turn off)
+- [x] Workspaces save nested splits, proportions, focus, profiles and folders. Named workspaces launch fresh shells. Window restore reconnects to live sessions where available.
+- [x] [Composable sessions and workspaces](sessions.md). Sessions have stable IDs and one interactive attachment. Use **Detach Session** or **Toggle Keep Session Running After Window Closes** in the palette. Open Lumen again and use **Attach Session** to find a detached shell. The user instance exits after its last window and shell close.
 - [x] Windows ConPTY contract tests cover input, output, size, exit, disposal and a parent with redirected standard handles.
 - [x] Pane and tab closure explicitly end sessions. Nested splits and reparenting have a live-shell regression test.
 - [x] HTTP(S) terminal hyperlinks and verified local editor references use separate launch paths.

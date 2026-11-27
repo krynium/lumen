@@ -2,6 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using MyConsole.Sessions;
+using System.Text;
 using MyConsole;
 using MyConsole.Profiles;
 
@@ -27,7 +30,7 @@ public class SessionTests
             try
             {
                 window.Show();
-                panes.AnnounceFirstPane();
+                panes.StartPanes();
                 var survivor = panes.Active;
                 var manual = panes.Split(true, profile);
                 var natural = panes.Split(false, profile);
@@ -51,6 +54,130 @@ public class SessionTests
             }
             finally { panes.CloseAll(); window.Close(); }
         }, CancellationToken.None);
+    }
+
+    private static Profile Shell => OperatingSystem.IsWindows()
+        ? new Profile("test", Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/d", "/q"])
+        : new Profile("test", "/bin/sh", ["-i"]);
+
+    [Fact]
+    public async Task Window_restore_reconnects_a_pinned_shell_and_recreates_the_other_split()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(SessionTests));
+        await ui.Dispatch(() =>
+        {
+            using var host = new SessionHost();
+            using var dir = new TemporaryConfig();
+            var profile = Shell with { Cwd = dir.Path };
+            var profilesPath = Path.Combine(dir.Path, "profiles.json");
+            File.WriteAllText(profilesPath, ProfileFile.Serialize(new ProfileSet([profile], profile.Name)));
+            var sessionFile = Path.Combine(dir.Path, "session.json");
+            // The legacy flat tab file remains a valid launch recipe.
+            File.WriteAllText(sessionFile, """[{"Profile":"test"}]""");
+            var first = new MainWindow(host, profilesPath: profilesPath);
+            first.Show();
+            var panes = first.GetVisualDescendants().OfType<PaneContainer>().Single();
+            var left = panes.Active;
+            left.KeepRunning = true;
+            left.SendText(OperatingSystem.IsWindows() ? "set lumen_value=preserved" : "lumen_value=preserved", enter: true);
+            panes.Split(true, profile);
+            panes.Split(false, profile);
+            var ids = panes.Terminals.Select(t => t.SessionId).ToArray();
+            Assert.All(ids, id => Assert.NotNull(id));
+            var outer = Assert.IsType<Grid>(panes.Child);
+            outer.ColumnDefinitions[0].Width = new GridLength(3, GridUnitType.Star);
+            outer.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
+            Dispatcher.UIThread.RunJobs();
+            left.Focus();
+            panes.ToggleZoom();
+            var recipe = Assert.IsType<SplitPane>(panes.Capture(includeSessionIds: false));
+            Assert.Equal(0.75, recipe.FirstShare);
+            var savedLeft = Assert.IsType<ShellPane>(recipe.First);
+            Assert.True(savedLeft.Active);
+            Assert.Null(savedLeft.SessionId);
+            Assert.False(Assert.IsType<SplitPane>(recipe.Second).SideBySide);
+            first.Close();
+            Assert.Equal(ids[0], Assert.Single(host.Detached).Id);
+            var stored = Assert.Single(Library.Load<WorkspaceTab>(sessionFile));
+            Assert.Equal(ids[0], ((ShellPane)((SplitPane)stored.Layout!).First).SessionId);
+
+            // Opening the same layout as a named recipe must leave the detached shell available.
+            var fresh = new PaneContainer(host, stored.Layout!, _ => profile, reconnect: false);
+            fresh.StartPanes();
+            Assert.DoesNotContain(ids[0], fresh.Terminals.Select(t => t.SessionId));
+            fresh.CloseAll();
+            Assert.Equal(ids[0], Assert.Single(host.Detached).Id);
+
+            var second = new MainWindow(host, profilesPath: profilesPath);
+            second.Show();
+            Dispatcher.UIThread.RunJobs();
+            var restored = second.GetVisualDescendants().OfType<PaneContainer>().Single();
+            Assert.Equal(3, restored.Terminals.Count);
+            Assert.Equal(ids[0], restored.Active.SessionId);
+            Assert.NotEqual(ids[1], restored.Terminals[1].SessionId);
+            Assert.NotEqual(ids[2], restored.Terminals[2].SessionId);
+            Assert.Equal(recipe, restored.Capture(includeSessionIds: false));
+            restored.Active.SendText(OperatingSystem.IsWindows() ? "echo restored-%lumen_value%" : "echo restored-$lumen_value", enter: true);
+            Until(() => restored.Active.TailText(20).Contains("restored-preserved"));
+            restored.ClosePane(restored.Active);
+            second.Close();
+            Assert.Equal(0, host.Count);
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Detached_session_drains_final_output_and_rejects_released_writers()
+    {
+        using var host = new SessionHost();
+        using var first = host.Create(Shell, 80, 24);
+        var session = Assert.Single(host.Sessions);
+        Assert.Same(first.Session, session);
+        Assert.Null(host.TryAttach(session.Id));
+        first.Dispose();
+        var owners = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => host.TryAttach(session.Id))));
+        using var owner = Assert.Single(owners.OfType<SessionAttachment>());
+        Assert.Same(session, owner.Session);
+        first.Resize(43, 13);
+        Assert.Equal(80, owner.Emulator.Buffer.Cols);
+        first.Terminate();
+        first.Send(Encoding.UTF8.GetBytes("exit 1\r"));
+        owner.Send(Encoding.UTF8.GetBytes(OperatingSystem.IsWindows()
+            ? "set ending=drained\recho tail-%ending%\rexit 7\r"
+            : "ending=drained\recho tail-$ending\rexit 7\r"));
+        owner.Dispose();
+        Assert.Equal(7, await session.Completion.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(SpinWait.SpinUntil(() => host.Count == 0, TimeSpan.FromSeconds(3)));
+        Assert.Null(host.TryAttach(session.Id));
+        lock (session.Emulator.SyncRoot)
+        {
+            var b = session.Emulator.Buffer;
+            var output = string.Join("\n", Enumerable.Range(0, b.Rows + b.ScrollbackCount).Select(row =>
+                string.Concat(Enumerable.Range(0, b.Cols).Select(col => b.CellAtLine(row, col).Char.ToString()))));
+            Assert.Contains("tail-drained", output);
+        }
+    }
+
+    [Fact]
+    public void Second_launch_is_acknowledged_by_the_resident_instance()
+    {
+        var key = Guid.NewGuid().ToString();
+        var received = 0;
+        using (var first = InstanceActivation.Acquire(key)!)
+        {
+            Assert.NotNull(first);
+            first.Listen(() => { Interlocked.Increment(ref received); return Task.CompletedTask; });
+            var next = Task.Run(() => InstanceActivation.Acquire(key)).GetAwaiter().GetResult();
+            Assert.Null(next);
+            Assert.Equal(1, received);
+        }
+        using var replacement = InstanceActivation.Acquire(key);
+        Assert.NotNull(replacement);
+    }
+
+    private sealed class TemporaryConfig : IDisposable
+    {
+        public string Path { get; } = Directory.CreateTempSubdirectory("lumen-workspace-").FullName;
+        public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 
     private static void Until(Func<bool> predicate)

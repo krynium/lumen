@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using MyConsole.Sessions;
 
 namespace MyConsole;
 
@@ -10,7 +11,7 @@ namespace MyConsole;
 public sealed record Snippet(string Name, string Text);
 
 /// <summary>One tab of a workspace: which profile, where, and what to start running in it.</summary>
-public sealed record WorkspaceTab(string Profile, string? Cwd = null, string? Command = null);
+public sealed record WorkspaceTab(string Profile, string? Cwd = null, string? Command = null, PaneLayout? Layout = null, bool Selected = false);
 
 /// <summary>A named set of tabs that can be reopened together (e.g. "api: server, tests, claude").</summary>
 public sealed record Workspace(string Name, List<WorkspaceTab> Tabs);
@@ -37,7 +38,13 @@ public static class Library
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(items, Json));
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, JsonSerializer.Serialize(items, Json));
+                File.Move(temp, path, overwrite: true);
+            }
+            finally { File.Delete(temp); }
         }
         catch (Exception) { /* a nicety; never break the app */ }
     }

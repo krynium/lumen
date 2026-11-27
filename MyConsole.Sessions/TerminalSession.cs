@@ -6,28 +6,30 @@ using MyConsole.Profiles;
 using MyConsole.Pty;
 using MyConsole.Terminal;
 
-namespace MyConsole;
+namespace MyConsole.Sessions;
 
 /// <summary>A shell running in a PTY, wired to a <see cref="TerminalEmulator"/> by a background read loop.</summary>
-public sealed class TerminalSession : IDisposable
+public sealed class TerminalSession
 {
     private readonly IPty _pty;
     private readonly object _writeLock = new();
     private readonly Thread _reader;
-    private bool _disposed;
+    private int _disposed;
+    private readonly TaskCompletionSource<int> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Guid Id { get; } = Guid.NewGuid();
+    public Profile Profile { get; }
+    public Task<int> Completion => _completion.Task;
 
     public TerminalEmulator Emulator { get; }
 
     /// <summary>Raised on the read thread after output has been applied to the screen.</summary>
     public event Action? Changed;
+    public event Action? Exited;
 
-    /// <summary>Raised once, on a background thread, when the shell exits.</summary>
-    public event Action<int>? Exited;
-
-    public TerminalSession(int cols, int rows, Profile profile) : this(cols, rows, profile, startReading: true) { }
-
-    internal TerminalSession(int cols, int rows, Profile profile, bool startReading)
+    internal TerminalSession(int cols, int rows, Profile profile)
     {
+        Profile = profile;
         Emulator = new TerminalEmulator(cols, rows);
         Emulator.Response += Send;
 
@@ -39,15 +41,9 @@ public sealed class TerminalSession : IDisposable
         _pty = IPty.Start(new PtyOptions(profile.Command, args, cols, rows, env, cwd));
 
         _reader = new Thread(ReadLoop) { IsBackground = true, Name = "terminal-read" };
-        if (startReading) StartReading();
     }
 
-    internal void StartReading()
-    {
-        _reader.Start();
-        _ = _pty.ExitCode.ContinueWith(t => Exited?.Invoke(t.IsCompletedSuccessfully ? t.Result : -1),
-            TaskScheduler.Default);
-    }
+    internal void StartReading() => _reader.Start();
 
     private static string? ExpandHome(string? path, string home) =>
         path is null ? null
@@ -68,12 +64,15 @@ public sealed class TerminalSession : IDisposable
             }
         }
         catch (ObjectDisposedException) { }
-        catch (System.IO.IOException) { }
+        catch (IOException) { }
+        // The child and the output pipe finish independently. Publish completion only after both.
+        _completion.TrySetResult(_pty.ExitCode.GetAwaiter().GetResult());
+        Exited?.Invoke();
     }
 
-    public void Send(byte[] data)
+    internal void Send(byte[] data)
     {
-        if (_disposed) return;
+        if (Volatile.Read(ref _disposed) != 0) return;
         lock (_writeLock)
         {
             try { _pty.Input.Write(data, 0, data.Length); }
@@ -82,17 +81,16 @@ public sealed class TerminalSession : IDisposable
         }
     }
 
-    public void Resize(int cols, int rows)
+    internal void Resize(int cols, int rows)
     {
-        if (_disposed) return;
+        if (Volatile.Read(ref _disposed) != 0) return;
         Emulator.Resize(cols, rows);
         _pty.Resize(cols, rows);
     }
 
-    public void Dispose()
+    internal void Stop()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _pty.Dispose();
     }
 }

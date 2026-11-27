@@ -125,7 +125,7 @@ public sealed partial class TerminalControl
     }
 
     /// <summary>Set by the window: asks whether to paste multi-line text into a shell that cannot tell it is a paste.</summary>
-    public static Func<string, System.Threading.Tasks.Task<bool>>? ConfirmMultilinePaste { get; set; }
+    internal Func<string, System.Threading.Tasks.Task<bool>>? ConfirmMultilinePaste { get; set; }
 
     /// <summary>Types text into the shell as if pasted (bracketed when the program asked for it); optionally presses Enter.</summary>
     public void SendText(string text, bool enter = false)
@@ -159,6 +159,7 @@ public sealed partial class TerminalControl
         if (!session.Emulator.BracketedPaste && text.Contains('\r') && text.TrimEnd('\r').Contains('\r') && ConfirmMultilinePaste is { } confirm
             && !await confirm(text.Replace('\r', '\n')))
             return;
+        if (_session != session) return;
         ResetView();
         if (session.Emulator.BracketedPaste) text = "\e[200~" + text + "\e[201~";
         Input(System.Text.Encoding.UTF8.GetBytes(text));
@@ -168,16 +169,13 @@ public sealed partial class TerminalControl
 
     private static readonly List<WeakReference<TerminalControl>> Live = [];
 
-    /// <summary>When on, what you type or paste in one pane is sent to every pane (handy for running the same thing on several servers).</summary>
-    public static bool BroadcastInput { get; set; }
+    internal event Action<byte[]>? InputSent;
+    internal void SendBytes(byte[] data) => _session?.Send(data);
 
-    /// <summary>Sends keyboard input to this pane's shell, and to all the others while broadcasting.</summary>
     private void Input(byte[] data)
     {
-        _session?.Send(data);
-        if (!BroadcastInput) return;
-        lock (Live)
-            foreach (var weak in Live)
-                if (weak.TryGetTarget(out var other) && other != this && other._session is { } s) s.Send(data);
+        if (_session is null) return;
+        _session.Send(data);
+        InputSent?.Invoke(data);
     }
 }

@@ -19,6 +19,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MyConsole.Profiles;
+using MyConsole.Sessions;
 using MyConsole.Rendering;
 
 namespace MyConsole;
@@ -46,6 +47,8 @@ public partial class MainWindow : Window
         public string Title { get; set; } = "";
     }
 
+    private readonly SessionHost _sessions;
+    private bool _broadcastInput;
     private readonly ProfileStore _store;
     private readonly List<TabItem> _tabs = [];
     private readonly List<string> _recent = [];                 // profile names, most recently opened first
@@ -63,11 +66,14 @@ public partial class MainWindow : Window
 
     private ProfileSet Profiles => _store.Current;
 
-    public MainWindow()
+    public MainWindow() : this(new SessionHost()) { }
+
+    internal MainWindow(SessionHost sessions, bool restore = true, string? profilesPath = null)
     {
+        _sessions = sessions;
         InitializeComponent();
 
-        _store = new ProfileStore(ProfileStore.DefaultPath, () => ShellDetector.Detect(ShellEnvironment.Current()));
+        _store = new ProfileStore(profilesPath ?? ProfileStore.DefaultPath, () => ShellDetector.Detect(ShellEnvironment.Current()));
         _settings = AppSettings.Load(_store.FilePath);
         _activityTimer.Tick += (_, _) => ActivityTick();
         _activityTimer.Start();
@@ -76,7 +82,8 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _activityTimer.Stop();
-            foreach (var tab in _tabs) tab.Panes?.CloseAll();
+            _noticeTimer.Stop();
+            foreach (var tab in _tabs) tab.Panes?.CloseAll(closingWindow: true);
             _store.Dispose();
         };
 
@@ -99,39 +106,63 @@ public partial class MainWindow : Window
         SetUpLauncher();
         Root.Children.Add(_palette);
         _palette.Closed += () => _active?.Terminal?.Focus();
-        TerminalControl.ConfirmMultilinePaste = ConfirmPasteAsync;
         TerminalControl.Padding = _settings.TerminalPadding;
         Library.SeedSnippets(SnippetsFile);
         _noticeTimer.Tick += (_, _) => { _noticeTimer.Stop(); Notice.IsVisible = false; };
 
-        if (OperatingSystem.IsMacOS()) BuildNativeMenus();
+        if (OperatingSystem.IsMacOS())
+        {
+            BuildNativeMenus();
+            Activated += (_, _) => BuildAppMenu();
+        }
 
-        if (!RestoreSession()) NewTab();
+        if (!restore) NewTab();
+        else if (!RestoreSession())
+        {
+            var detached = _sessions.Detached.FirstOrDefault();
+            if (detached is null || !OpenDetached(detached)) NewTab();
+        }
         if (_store.Messages.Count > 0)
             Dispatcher.UIThread.Post(() => ShowNotice(string.Join("\n", _store.Messages), error: true));
     }
 
     // ---- tabs ----
 
-    private TabItem NewTab(Profile? profile = null)
+    private Profile ResolveShell(ShellPane shell)
+    {
+        var profile = Profiles.Profiles.FirstOrDefault(p => string.Equals(p.Name, shell.Profile, StringComparison.OrdinalIgnoreCase)) ?? Profiles.Default;
+        return Directory.Exists(shell.Cwd) ? profile with { Cwd = shell.Cwd } : profile;
+    }
+
+    private bool OpenDetached(TerminalSession session)
+    {
+        if (_sessions.TryAttach(session.Id) is not { } attachment) return false;
+        NewTab(session.Profile, attachment: attachment);
+        return true;
+    }
+
+    private TabItem NewTab(Profile? profile = null, PaneLayout? layout = null, bool reconnect = false, SessionAttachment? attachment = null)
     {
         profile ??= Profiles.Default;
         MarkUsed(profile);
 
         var accent = Color.TryParse(profile.Accent, out var a) ? a : Color.Parse(Profile.DefaultAccent);
-        var panes = new PaneContainer(profile);
+        var panes = layout is null
+            ? new PaneContainer(_sessions, new ShellPane(profile.Name, KeepRunning: attachment is not null), _ => profile, false)
+            : new PaneContainer(_sessions, layout, ResolveShell, reconnect);
         var tab = AddTab(profile.Name, accent, panes, profile, panes, null);
         panes.Emptied += () => CloseTab(tab);
         panes.PaneCreated += terminal => AttachPane(tab, panes, terminal);
         panes.ActiveChanged += terminal =>
         {
-            tab.Title = string.IsNullOrWhiteSpace(terminal.LastTitle) ? tab.Profile?.Name ?? "" : terminal.LastTitle;
+            tab.Profile = terminal.Profile;
+            tab.Title = string.IsNullOrWhiteSpace(terminal.LastTitle) ? terminal.Profile.Name : terminal.LastTitle;
             tab.Label.Text = tab.Title;
             if (tab == _active && IsActive) terminal.Activity.Acknowledge();
             if (tab == _active) Title = tab.Title;
             RefreshTabChrome();
         };
-        panes.AnnounceFirstPane();
+        panes.StartPanes(attachment);
         UpdateMenuState();
         return tab;
     }
@@ -139,6 +170,15 @@ public partial class MainWindow : Window
     /// <summary>Connects one terminal pane to its tab: title, exit, and the busy / attention tracking.</summary>
     private void AttachPane(TabItem tab, PaneContainer panes, TerminalControl terminal)
     {
+        terminal.ConfirmMultilinePaste = ConfirmPasteAsync;
+        terminal.InputSent += data =>
+        {
+            if (!_broadcastInput) return;
+            foreach (var tabItem in _tabs)
+                if (tabItem.Panes is { } group)
+                    foreach (var other in group.Terminals)
+                        if (other != terminal) other.SendBytes(data);
+        };
         terminal.TitleChanged += title =>
         {
             if (terminal != panes.Active) return;
@@ -397,11 +437,13 @@ public partial class MainWindow : Window
         foreach (var t in _tabs)
         {
             if (t.Panes is null || t.Profile is null) continue;
-            var fresh = Profiles.Profiles.FirstOrDefault(p => string.Equals(p.Name, t.Profile.Name, StringComparison.OrdinalIgnoreCase));
-            if (fresh is null || fresh == t.Profile) continue;
-            t.Profile = fresh;
-            t.Accent = Color.TryParse(fresh.Accent, out var a) ? a : Color.Parse(Profile.DefaultAccent);
-            foreach (var pane in t.Panes!.Terminals) pane.ApplyProfile(fresh);
+            foreach (var pane in t.Panes.Terminals)
+            {
+                var fresh = Profiles.Profiles.FirstOrDefault(p => string.Equals(p.Name, pane.Profile.Name, StringComparison.OrdinalIgnoreCase));
+                if (fresh is not null && fresh != pane.Profile) pane.ApplyProfile(fresh);
+            }
+            t.Profile = t.Panes.Active.Profile;
+            t.Accent = Color.TryParse(t.Profile.Accent, out var a) ? a : Color.Parse(Profile.DefaultAccent);
         }
         RefreshTabChrome();
     }
@@ -676,6 +718,13 @@ public partial class MainWindow : Window
         ("Save Transcript…", SaveTranscript),
         ("Zoom Pane (toggle)", () => _active?.Panes?.ToggleZoom()),
         ("Toggle Broadcast Input to All Panes", ToggleBroadcast),
+        ("Detach Session", () => { if (_active?.Panes is { } panes && panes.Active.SessionId.HasValue) panes.ClosePane(panes.Active, detach: true); }),
+        ("Toggle Keep Session Running After Window Closes", () =>
+        {
+            if (ActiveTerminal is not { SessionId: not null } pane) return;
+            pane.KeepRunning = !pane.KeepRunning;
+            ShowNotice(pane.KeepRunning ? "This session will keep running when the window closes." : "Closing the window will end this session.", false);
+        }),
         ("Save Workspace…", () => _palette.Ask("Name this workspace", SaveWorkspace)),
         ("Save Snippet from Clipboard…", () => _palette.Ask("Name this snippet (saves what is on the clipboard)", name => _ = SaveSnippetAsync(name))),
         ("Open Snippets File", () => RunOpen("-t", SnippetsFile)),
@@ -697,8 +746,8 @@ public partial class MainWindow : Window
 
     private void ToggleBroadcast()
     {
-        TerminalControl.BroadcastInput = !TerminalControl.BroadcastInput;
-        ShowNotice(TerminalControl.BroadcastInput ? "Broadcast ON: typing goes to every pane" : "Broadcast off", error: TerminalControl.BroadcastInput);
+        _broadcastInput = !_broadcastInput;
+        ShowNotice(_broadcastInput ? "Broadcast ON: typing goes to every pane" : "Broadcast off", error: _broadcastInput);
     }
 
     private async Task SaveSnippetAsync(string name)
@@ -709,23 +758,30 @@ public partial class MainWindow : Window
         ShowNotice($"Saved snippet “{name}”", error: false);
     }
 
+    private List<WorkspaceTab> CaptureTabs(bool includeSessionIds) =>
+        _tabs.Where(t => t.Panes?.Terminals.Count > 0)
+            .Select(t => new WorkspaceTab(t.Terminal!.Profile.Name, t.Terminal.WorkingDirectory ?? t.Terminal.Profile.Cwd,
+                Layout: t.Panes!.Capture(includeSessionIds), Selected: t == _active)).ToList();
+
     private void SaveWorkspace(string name)
     {
-        var tabs = _tabs.Where(t => t.Panes is not null && t.Profile is not null)
-            .Select(t => new WorkspaceTab(t.Profile!.Name, t.Terminal?.WorkingDirectory ?? t.Profile.Cwd)).ToList();
+        var tabs = CaptureTabs(includeSessionIds: false);
         if (tabs.Count == 0) return;
         Library.Upsert(WorkspacesFile, new Workspace(name, tabs), w => w.Name);
         ShowNotice($"Saved workspace “{name}” ({tabs.Count} tabs). Add \"Command\" entries in workspaces.json to auto-start tools.", error: false);
     }
 
-    private void OpenWorkspace(Workspace ws)
+    private void OpenWorkspace(Workspace ws, bool reconnect = false)
     {
+        TabItem? selected = null;
         foreach (var wt in ws.Tabs)
         {
-            var profile = Profiles.Profiles.FirstOrDefault(p => string.Equals(p.Name, wt.Profile, StringComparison.OrdinalIgnoreCase)) ?? Profiles.Default;
-            if (!string.IsNullOrWhiteSpace(wt.Cwd) && System.IO.Directory.Exists(wt.Cwd)) profile = profile with { Cwd = wt.Cwd };
-            var tab = NewTab(profile);
-            if (!string.IsNullOrWhiteSpace(wt.Command))
+            if (wt is null) continue;
+            var profile = ResolveShell(new ShellPane(wt.Profile, wt.Cwd));
+            var tab = NewTab(profile, wt.Layout, reconnect);
+            if (wt.Selected) selected = tab;
+            var target = tab.Terminal!;
+            if (!reconnect && !string.IsNullOrWhiteSpace(wt.Command))
             {
                 var command = wt.Command;
                 // send once the shell shows its first prompt; shells without integration get it after 2.5 s
@@ -734,12 +790,13 @@ public partial class MainWindow : Window
                 timer.Tick += (_, _) =>
                 {
                     waited += 100;
-                    if (tab.Terminal is { } t && (t.HasPrompt || waited >= 2500)) { timer.Stop(); t.SendText(command, enter: true); }
-                    else if (tab.Terminal is null && waited >= 2500) timer.Stop();
+                    if (target.IsClosed) timer.Stop();
+                    else if (target.HasPrompt || waited >= 2500) { timer.Stop(); target.SendText(command, enter: true); }
                 };
                 timer.Start();
             }
         }
+        if (selected is not null) Activate(selected);
     }
 
     /// <summary>Shows or hides the draw-time overlay on every terminal and keeps it refreshing while shown.</summary>
@@ -777,6 +834,14 @@ public partial class MainWindow : Window
             new("Reload Profiles", "", () => _store.ReloadNow()),
             new("Toggle Frame Timing", "debug", ToggleFrameTiming),
         };
+        foreach (var session in _sessions.Detached)
+        {
+            var label = $"Attach Session: {session.Profile.Name} ({session.Id.ToString("N")[..8]})";
+            items.Add(new PaletteItem(label, session.Emulator.Cwd ?? session.Profile.Cwd ?? "", () =>
+            {
+                if (!OpenDetached(session)) ShowNotice("This session has ended or is already attached.", false);
+            }));
+        }
         foreach (var (title, run) in CommandActions()) items.Add(new PaletteItem(title, "command", run));
         foreach (var p in Profiles.Profiles) items.Add(new PaletteItem($"New Tab: {p.Name}", "profile", () => NewTab(p)));
         foreach (var s in Library.Load<Snippet>(SnippetsFile))
@@ -827,7 +892,7 @@ public partial class MainWindow : Window
 
     // ---- macOS menu bar ----
 
-    private void BuildNativeMenus()
+    private void BuildAppMenu()
     {
         // App menu (the app name): Settings and reload. Quit and Hide are supplied by macOS/Avalonia.
         var settings = new NativeMenuItem("Settings…") { Gesture = new KeyGesture(Key.OemComma, KeyModifiers.Meta) };
@@ -848,6 +913,10 @@ public partial class MainWindow : Window
         appMenu.Items.Add(new NativeMenuItemSeparator());
         if (app is not null && NativeMenu.GetMenu(app) != appMenu) NativeMenu.SetMenu(app, appMenu);
 
+    }
+
+    private void BuildNativeMenus()
+    {
         // Shell menu.
         var newTab = new NativeMenuItem("New Tab") { Gesture = new KeyGesture(Key.T, KeyModifiers.Meta) };
         newTab.Click += (_, _) => NewTab();
@@ -1046,8 +1115,7 @@ public partial class MainWindow : Window
     /// <summary>Remembers which tabs were open (profile and folder) so the next start can bring them back.</summary>
     private void SaveSession()
     {
-        var tabs = _tabs.Where(t => t.Panes is not null && t.Profile is not null)
-            .Select(t => new WorkspaceTab(t.Profile!.Name, t.Terminal?.WorkingDirectory ?? t.Profile.Cwd)).ToList();
+        var tabs = CaptureTabs(includeSessionIds: true);
         Library.Save(SessionFile, tabs);
     }
 
@@ -1056,8 +1124,8 @@ public partial class MainWindow : Window
         if (!_settings.RestoreSession) return false;
         var tabs = Library.Load<WorkspaceTab>(SessionFile);
         if (tabs.Count == 0) return false;
-        OpenWorkspace(new Workspace("last session", tabs));
-        return true;
+        OpenWorkspace(new Workspace("last session", tabs), reconnect: true);
+        return _tabs.Count > 0;
     }
 
     private void SaveWindowState()

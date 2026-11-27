@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using MyConsole.Profiles;
+using MyConsole.Sessions;
 
 namespace MyConsole;
 
@@ -17,7 +18,8 @@ namespace MyConsole;
 public sealed class PaneContainer : Border
 {
     private const double SplitterSize = 5;
-    private TerminalControl _active;
+    private readonly SessionHost _host;
+    private TerminalControl _active = null!;
     private readonly HashSet<TerminalControl> _owned = [];
 
     /// <summary>Raised for every terminal that gets created here (the first one included) so the owner can wire its events.</summary>
@@ -27,18 +29,65 @@ public sealed class PaneContainer : Border
     public event Action<TerminalControl>? ActiveChanged;
     public event Action? Emptied;
 
-    public PaneContainer(Profile profile)
+    public PaneContainer(Profile profile) : this(new SessionHost(), new ShellPane(profile.Name), _ => profile, false) { }
+
+    internal PaneContainer(SessionHost host, PaneLayout layout, Func<ShellPane, Profile> resolve, bool reconnect)
     {
-        _active = new TerminalControl(profile);
-        Child = _active;
-        Hook(_active);
+        _host = host;
+        Child = Build(layout);
+        _active ??= Terminals[0];
+        UpdateDimming();
+
+        Control Build(PaneLayout node)
+        {
+            if (node is SplitPane { First: not null, Second: not null } split)
+            {
+                var grid = MakeGrid(split.SideBySide, split.FirstShare);
+                Place(Build(split.First), grid, split.SideBySide, 0);
+                Place(Build(split.Second), grid, split.SideBySide, 2);
+                return grid;
+            }
+            var leaf = node as ShellPane ?? new ShellPane("");
+            var pane = new TerminalControl(resolve(leaf), host, reconnect ? leaf.SessionId : null) { KeepRunning = leaf.KeepRunning };
+            Hook(pane);
+            if (leaf.Active) _active = pane;
+            return pane;
+        }
     }
 
-    /// <summary>Call after subscribing to <see cref="PaneCreated"/> so the first pane is announced too.</summary>
-    public void AnnounceFirstPane()
+    /// <summary>Wire every pane to its owner before starting the shells.</summary>
+    public void StartPanes(SessionAttachment? attachment = null)
     {
-        PaneCreated?.Invoke(_active);
-        _active.StartSession();
+        foreach (var pane in Terminals)
+        {
+            PaneCreated?.Invoke(pane);
+            pane.StartSession(pane == _active ? attachment : null);
+        }
+        ActiveChanged?.Invoke(_active);
+    }
+
+    public PaneLayout Capture(bool includeSessionIds)
+    {
+        return CaptureNode(Child ?? throw new InvalidOperationException("The tab has no panes."));
+
+        PaneLayout CaptureNode(Control node)
+        {
+            if (node is TerminalControl pane) return new ShellPane(pane.Profile.Name,
+                pane.WorkingDirectory ?? pane.Profile.Cwd, includeSessionIds ? pane.SessionId : null,
+                pane.KeepRunning, pane == _active);
+
+            var grid = (Grid)node;
+            var zoom = _zoomUndo.FirstOrDefault(z => z.Grid == grid);
+            var columns = zoom.Grid is null ? grid.ColumnDefinitions : (zoom.Columns is null ? new ColumnDefinitions() : ColumnDefinitions.Parse(zoom.Columns));
+            var rows = zoom.Grid is null ? grid.RowDefinitions : (zoom.Rows is null ? new RowDefinitions() : RowDefinitions.Parse(zoom.Rows));
+            var horizontal = columns.Count == 3;
+            var first = horizontal ? columns[0].Width.Value : rows[0].Height.Value;
+            var second = horizontal ? columns[2].Width.Value : rows[2].Height.Value;
+            // Children keep their original order while zoom temporarily changes their row or column.
+            var children = grid.Children.Where(c => c is not GridSplitter).ToArray();
+            return new SplitPane(horizontal, first + second > 0 ? first / (first + second) : 0.5,
+                CaptureNode(children[0]), CaptureNode(children[1]));
+        }
     }
 
     public TerminalControl Active => _active;
@@ -81,17 +130,38 @@ public sealed class PaneContainer : Border
     {
         Unzoom();
         var existing = _active;
-        var fresh = new TerminalControl(profile);
+        var fresh = new TerminalControl(profile, _host);
         Hook(fresh);
 
+        var grid = MakeGrid(sideBySide, 0.5);
+        Replace(existing, grid);                                   // the grid takes the old pane's slot
+        Place(existing, grid, sideBySide, 0);
+        Place(fresh, grid, sideBySide, 2);
+
+        PaneCreated?.Invoke(fresh);
+        fresh.StartSession();
+        _active = fresh;
+        UpdateDimming();
+        ActiveChanged?.Invoke(fresh);
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => fresh.Focus(), Avalonia.Threading.DispatcherPriority.Input);
+        return fresh;
+    }
+
+    private static Grid MakeGrid(bool sideBySide, double share)
+    {
+        if (!double.IsFinite(share) || share < 0 || share > 1) share = 0.5;
         var grid = new Grid();
         if (sideBySide)
         {
             grid.ColumnDefinitions = new ColumnDefinitions($"*,{SplitterSize},*");
+            grid.ColumnDefinitions[0].Width = new GridLength(share, GridUnitType.Star);
+            grid.ColumnDefinitions[2].Width = new GridLength(1 - share, GridUnitType.Star);
         }
         else
         {
             grid.RowDefinitions = new RowDefinitions($"*,{SplitterSize},*");
+            grid.RowDefinitions[0].Height = new GridLength(share, GridUnitType.Star);
+            grid.RowDefinitions[2].Height = new GridLength(1 - share, GridUnitType.Star);
         }
         var splitter = new GridSplitter
         {
@@ -103,18 +173,8 @@ public sealed class PaneContainer : Border
             Cursor = new Cursor(sideBySide ? StandardCursorType.SizeWestEast : StandardCursorType.SizeNorthSouth),
         };
 
-        Replace(existing, grid);                                   // the grid takes the old pane's slot
-        Place(existing, grid, sideBySide, 0);
         Place(splitter, grid, sideBySide, 1);
-        Place(fresh, grid, sideBySide, 2);
-
-        PaneCreated?.Invoke(fresh);
-        fresh.StartSession();
-        _active = fresh;
-        UpdateDimming();
-        ActiveChanged?.Invoke(fresh);
-        Avalonia.Threading.Dispatcher.UIThread.Post(() => fresh.Focus(), Avalonia.Threading.DispatcherPriority.Input);
-        return fresh;
+        return grid;
     }
 
     private static void Place(Control c, Grid g, bool sideBySide, int index)
@@ -143,18 +203,18 @@ public sealed class PaneContainer : Border
         }
     }
 
-    public void CloseAll()
+    public void CloseAll(bool closingWindow = false)
     {
-        foreach (var pane in _owned) pane.CloseSession();
+        foreach (var pane in _owned) pane.CloseSession(detach: closingWindow && pane.KeepRunning);
         _owned.Clear();
         Child = null;
     }
 
-    public void ClosePane(TerminalControl pane)
+    public void ClosePane(TerminalControl pane, bool detach = false)
     {
         if (!_owned.Remove(pane)) return;
         Unzoom();
-        pane.CloseSession();
+        pane.CloseSession(detach);
         if (_owned.Count == 0)
         {
             Child = null;

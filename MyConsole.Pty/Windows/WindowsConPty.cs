@@ -17,7 +17,8 @@ public sealed class WindowsConPty : IPty
     private readonly FileStream _output;   // read end of the pipe the pseudoconsole writes to
     private readonly FileStream _input;    // write end of the pipe the pseudoconsole reads from
     private readonly TaskCompletionSource<int> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private int _closed;
+    private readonly object _consoleGate = new();
+    private bool _closed;
 
     private WindowsConPty(IntPtr hPC, IntPtr hProcess, FileStream output, FileStream input)
     {
@@ -34,8 +35,12 @@ public sealed class WindowsConPty : IPty
 
     public void Resize(int cols, int rows)
     {
-        var hr = Native.ResizePseudoConsole(_hPC, new Native.COORD(cols, rows));
-        if (hr != 0) throw new PtyException("ResizePseudoConsole failed", hr);
+        lock (_consoleGate)
+        {
+            if (_closed) return;
+            var hr = Native.ResizePseudoConsole(_hPC, new Native.COORD(cols, rows));
+            if (hr != 0) throw new PtyException("ResizePseudoConsole failed", hr);
+        }
     }
 
     public static WindowsConPty Start(PtyOptions o)
@@ -173,7 +178,12 @@ public sealed class WindowsConPty : IPty
 
     private void ClosePseudoConsoleOnce()
     {
-        if (Interlocked.Exchange(ref _closed, 1) == 0) Native.ClosePseudoConsole(_hPC);
+        lock (_consoleGate)
+        {
+            if (_closed) return;
+            _closed = true;
+        }
+        Native.ClosePseudoConsole(_hPC);
     }
 
     public void Dispose()
