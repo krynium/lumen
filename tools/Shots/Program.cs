@@ -71,19 +71,29 @@ if (args.Contains("--grass"))
     var output = string.Join("\r\n", prompt + "ls .\\effects -Directory -Name",
         "FlickeringNeon", "Glow", "Grass", "Neon", "Rain", "",
         prompt + "ls .\\effects\\Grass -Filter *.csproj -Name", "Grass.LumenEffect.csproj", "",
-        prompt + "ls .\\effects\\Grass\\Assets -Filter *.png -Name", "bermuda-1.png", "bermuda-2.png",
-        "flower-1.png", "flower-2.png", "meadow-1.png", "meadow-2.png", "meadow-3.png", "meadow-4.png", "", prompt);
+        prompt + "ls .\\effects\\Grass -Filter *.cs -Name", "GrassBatch.cs", "GrassEffect.cs", "GrassPlugin.cs",
+        "GrassSprites.cs", "MeadowButterfly.cs", "", prompt);
     var terminal = TerminalControl.CreatePreview(meadow, output);
     var preview = new Window { Width = 840, SizeToContent = SizeToContent.Height, Content = terminal };
     preview.Show();
     var motion = args.Contains("--motion");
-    for (var i = 0; i < (motion ? 60 : 1); i++)
+    Thread.Sleep(50);
+    var snapshots = new List<Bitmap>();
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    for (var i = 0; i < (motion ? 240 : 1); i++)
     {
-        Thread.Sleep(50);
+        var delay = TimeSpan.FromSeconds(i / 30.0) - clock.Elapsed;
+        if (delay > TimeSpan.Zero) Thread.Sleep(delay);
         Dispatcher.UIThread.RunJobs();
-        using var frame = preview.CaptureRenderedFrame();
-        if (i == 0) frame?.Save(Path.Combine(outDir, "grass-terminal.png"), PngBitmapEncoderOptions.Default);
-        if (motion) frame?.Save(Path.Combine(outDir, $"grass-{i:D2}.png"), PngBitmapEncoderOptions.Default);
+        snapshots.Add(preview.CaptureRenderedFrame() ?? throw new InvalidOperationException("Missing preview frame."));
+    }
+    if (motion) Console.WriteLine(FormattableString.Invariant($"Capture fps {(snapshots.Count - 1) / clock.Elapsed.TotalSeconds:F3}"));
+    // Encode after sampling so PNG compression cannot delay the next frame.
+    snapshots[0].Save(Path.Combine(outDir, "grass-terminal.png"), PngBitmapEncoderOptions.Default);
+    for (var i = 0; i < snapshots.Count; i++)
+    {
+        using var frame = snapshots[i];
+        if (motion) frame.Save(Path.Combine(outDir, $"grass-{i:D3}.png"), PngBitmapEncoderOptions.Default);
     }
     terminal.ApplyProfile(meadow.WithEffectSetting("grass", "height", System.Text.Json.JsonSerializer.SerializeToElement(180)));
     Dispatcher.UIThread.RunJobs();

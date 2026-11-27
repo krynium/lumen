@@ -8,7 +8,8 @@ using SkiaSharp;
 namespace MyConsole.Rendering;
 
 /// <summary>A meadow of lit plant cutouts. Wind travels across the strip while roots stay planted.</summary>
-public sealed class GrassEffect(double strength, double heightScale = 1, double windScale = 1, bool flowers = true) : ICompositorBackdrop
+public sealed class GrassEffect(double strength, double heightScale = 1, double windScale = 1, bool flowers = true,
+    bool butterflies = true) : ICompositorBackdrop
 {
     public RenderStage Stage => RenderStage.BehindText;
     public TimeSpan FrameInterval => windScale > 0 ? TimeSpan.FromMilliseconds(33) : Timeout.InfiniteTimeSpan;
@@ -24,22 +25,28 @@ public sealed class GrassEffect(double strength, double heightScale = 1, double 
         var sprites = _sprites.Value;
         Size extent = default;
         GrassBatch[] batches = [];
+        MeadowButterfly[] visitors = [];
         return (ctx, bounds, time) =>
         {
             if (bounds.Width <= 0 || bounds.Height <= 0 || Strength <= 0) return;
             if (extent != bounds.Size)
             {
                 extent = bounds.Size;
-                batches = PlantMeadow(extent, sprites);
+                (batches, visitors) = PlantMeadow(extent, sprites);
             }
-            using var lease = ctx.TryGetFeature<ISkiaSharpApiLeaseFeature>()?.Lease();
-            if (lease is null)
+            using (var lease = ctx.TryGetFeature<ISkiaSharpApiLeaseFeature>()?.Lease())
             {
-                foreach (var batch in batches) batch.Draw(ctx, time, windScale);
-                return;
+                if (lease is null)
+                {
+                    foreach (var batch in batches) batch.Draw(ctx, time, windScale);
+                }
+                else
+                {
+                    using var paint = new SKPaint { IsAntialias = true };
+                    foreach (var batch in batches) batch.Draw(lease.SkCanvas, paint, time, windScale);
+                }
             }
-            using var paint = new SKPaint { IsAntialias = true };
-            foreach (var batch in batches) batch.Draw(lease.SkCanvas, paint, time, windScale);
+            foreach (var visitor in visitors) visitor.Draw(ctx, time, windScale);
         };
     }
 
@@ -55,13 +62,16 @@ public sealed class GrassEffect(double strength, double heightScale = 1, double 
         public void Dispose() { }
     }
 
-    private GrassBatch[] PlantMeadow(Size size, GrassSprites sprites)
+    private (GrassBatch[], MeadowButterfly[]) PlantMeadow(Size size, GrassSprites sprites)
     {
         var height = Math.Clamp(size.Height * 0.12, 42, 115) * (0.65 + 0.70 * Strength) * heightScale;
         var density = 0.7 + 0.6 * Strength;
         var batches = new List<GrassBatch>();
+        var blooms = new List<MeadowPerch>();
+        var blades = new List<MeadowPerch>();
 
-        void Row(GrassSprite[] choices, int seed, double spacing, double scale, double stiffness, byte opacity)
+        void Row(GrassSprite[] choices, int seed, double spacing, double scale, double stiffness, byte opacity,
+            List<MeadowPerch>? perches = null)
         {
             if (choices.Length == 0) return;
             var plants = new List<(GrassSprite Sprite, GrassPlant Plant)>();
@@ -76,6 +86,11 @@ public sealed class GrassEffect(double strength, double heightScale = 1, double 
                 var plant = new GrassPlant((float)x, (float)(size.Height + h * (0.07 + 0.08 * Unit(id, 4))),
                     (float)(h * sprite.Width / sprite.Height), (float)h, Unit(id, 5) < 0.5, stiffness, Unit(id, 6) * Math.Tau);
                 plants.Add((sprite, plant));
+                if (butterflies && perches is not null)
+                {
+                    var perch = new MeadowPerch(plant, sprite.Crown);
+                    if (perch.X >= 12 && perch.X <= size.Width - 12) perches.Add(perch);
+                }
             }
             // Draw each species together within its depth layer. Texture coordinates and triangle indices stay fixed.
             foreach (var group in plants.GroupBy(p => p.Sprite))
@@ -83,11 +98,16 @@ public sealed class GrassEffect(double strength, double heightScale = 1, double 
                     batches.Add(new GrassBatch(group.Key, chunk, opacity));
         }
 
-        Row(sprites.Tufts, 1, 0.64, 0.93, 0.85, 165);
+        Row(sprites.Tufts, 1, 0.64, 0.93, 0.85, 165, blades);
         Row(sprites.SeedHeads, 2, 1.68, 1.23, 1.1, 220);
-        if (flowers) Row(sprites.Flowers, 3, 3.85, 1.30, 0.68, 238);
+        if (flowers)
+        {
+            Row(sprites.FieldFlowers, 5, 5.35, 1.48, 0.81, 237, blooms);
+            Row(sprites.Flowers, 3, 4.40, 1.30, 0.68, 238, blooms);
+        }
         Row(sprites.Tufts, 4, 0.60, 0.82, 0.72, 245);
-        return [.. batches];
+        Row(sprites.GroundCover, 6, 1.91, 0.46, 0.46, 235);
+        return ([.. batches], MeadowButterfly.Place(blooms.Count > 0 ? blooms : blades, size, height));
     }
 
     private static double Unit(long index, int salt)

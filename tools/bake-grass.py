@@ -84,6 +84,19 @@ def render_variant(model, parts, output, yaw):
     bpy.ops.render.render(write_still=True)
 
 
+def bake_understory(source, destination):
+    sorrel = source / "shrub_sorrel_01" / "shrub_sorrel_01.blend"
+    for index, (variants, yaw) in enumerate([("bcfc", -18), ("cfbb", 34)], 1):
+        parts = [(f"shrub_sorrel_01_{letter}", (i - 1.5) * 0.029,
+                  0.012 * math.sin(i * 2), i * 71) for i, letter in enumerate(variants)]
+        render_variant(sorrel, parts, destination / f"sorrel-{index}.png", yaw)
+
+    blooms = source / "flower_heliophila" / "flower_heliophila.blend"
+    for index, (variant, yaw) in enumerate([("small", 12), ("medium", 68)], 1):
+        render_variant(blooms, [(f"flower_heliophila_{variant}_LOD0", 0, 0, 0)],
+                       destination / f"heliophila-{index}.png", yaw)
+
+
 def main():
     source, destination = (Path(p).resolve() for p in sys.argv[sys.argv.index("--") + 1:])
     destination.mkdir(parents=True, exist_ok=True)
@@ -104,6 +117,7 @@ def main():
             angle = math.radians(137.5 * i)
             parts.append((f"{asset}_{suffix}", 0.031 * math.cos(angle), 0.027 * math.sin(angle), 53 * i + index * 61))
         render_variant(model, parts, destination / f"bermuda-{index + 1}.png", index * 71)
+    bake_understory(source, destination)
 
 
 if __name__ == "__main__":

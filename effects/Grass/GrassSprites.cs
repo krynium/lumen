@@ -1,19 +1,32 @@
+using Avalonia;
 using Avalonia.Media.Imaging;
 using SkiaSharp;
 
 namespace MyConsole.Rendering;
 
 /// <summary>The baked plants are shared by every pane. A local PNG pack can replace them.</summary>
-internal sealed record GrassSprites(GrassSprite[] Tufts, GrassSprite[] SeedHeads, GrassSprite[] Flowers)
+internal sealed record GrassSprites(GrassSprite[] Tufts, GrassSprite[] SeedHeads, GrassSprite[] Flowers,
+    GrassSprite[] GroundCover, GrassSprite[] FieldFlowers)
 {
     private static readonly Lazy<GrassSprites> Default = new(() => new GrassSprites(
-        Load("meadow", 4), Load("bermuda", 2), Load("flower", 2)));
+        Load("meadow", 4), Load("bermuda", 2), Load("flower", 2, [new(0.50, 0.08), new(0.66, 0.10)]),
+        Load("sorrel", 2), Load("heliophila", 2, [new(0.26, 0.11), new(0.35, 0.06)])));
+    public static readonly Lazy<Bitmap[]> Butterflies = new(() => [LoadButterfly(1), LoadButterfly(2)]);
 
-    private static GrassSprite[] Load(string name, int count) => Enumerable.Range(1, count).Select(i =>
+    private static Stream Open(string name, int index) =>
+        typeof(GrassSprites).Assembly.GetManifestResourceStream($"Grass.Art.{name}-{index}.png")
+        ?? throw new FileNotFoundException($"Missing bundled meadow artwork {name}-{index}.");
+
+    private static Bitmap LoadButterfly(int index)
     {
-        using var stream = typeof(GrassSprites).Assembly.GetManifestResourceStream($"Grass.Art.{name}-{i}.png")
-            ?? throw new FileNotFoundException($"Missing bundled grass sprite {name}-{i}.");
-        return GrassSprite.Read(stream);
+        using var stream = Open("butterfly", index);
+        return Bitmap.DecodeToWidth(stream, 88, BitmapInterpolationMode.HighQuality);
+    }
+
+    private static GrassSprite[] Load(string name, int count, Point[]? crowns = null) => Enumerable.Range(1, count).Select(i =>
+    {
+        using var stream = Open(name, i);
+        return GrassSprite.Read(stream, crowns?[i - 1]);
     }).ToArray();
 
     public static GrassSprites ForFolder(string path)
@@ -35,8 +48,8 @@ internal sealed record GrassSprites(GrassSprite[] Tufts, GrassSprite[] SeedHeads
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return grass.Count > 0 ? new GrassSprites([.. grass], [], [.. flowers])
-            : flowers.Count > 0 ? Default.Value with { Flowers = [.. flowers] } : Default.Value;
+        return grass.Count > 0 ? new GrassSprites([.. grass], [], [.. flowers], [], [])
+            : flowers.Count > 0 ? Default.Value with { Flowers = [.. flowers], FieldFlowers = [] } : Default.Value;
     }
 }
 
@@ -44,14 +57,16 @@ internal sealed class GrassSprite
 {
     public int Width { get; }
     public int Height { get; }
+    public Point Crown { get; }
     private readonly List<SKShader> _levels = [];
     public Lazy<Bitmap> Bitmap { get; }
 
-    private GrassSprite(byte[] data)
+    private GrassSprite(byte[] data, Point? crown)
     {
         using var pixels = SKBitmap.Decode(data) ?? throw new InvalidDataException("Invalid plant image.");
         Width = pixels.Width;
         Height = pixels.Height;
+        Crown = crown ?? new Point(0.5, 0.20);
         BuildLevels(pixels);
         Bitmap = new(() =>
         {
@@ -75,10 +90,10 @@ internal sealed class GrassSprite
     public SKShader ShaderFor(float sourcePixelsPerDevicePixel) =>
         _levels[Math.Clamp(Math.ILogB(sourcePixelsPerDevicePixel), 0, _levels.Count - 1)];
 
-    public static GrassSprite Read(Stream stream)
+    public static GrassSprite Read(Stream stream, Point? crown = null)
     {
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
-        return new GrassSprite(buffer.ToArray());
+        return new GrassSprite(buffer.ToArray(), crown);
     }
 }

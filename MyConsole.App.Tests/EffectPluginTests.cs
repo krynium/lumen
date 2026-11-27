@@ -75,6 +75,7 @@ public class EffectPluginTests
                     Field<Slider>("Strength").Value = 0;
                     effect.SelectedItem = installed.Find("grass");
                     Field<Slider>("Wind strength").Value = 25;
+                    Field<ToggleSwitch>("Butterflies").IsChecked = false;
                     effect.SelectedItem = installed.Find("rain");
                     Assert.Equal(-300, Field<NumericUpDown>("Wind velocity").Value);
                     Assert.Equal(0, Field<Slider>("Strength").Value);
@@ -108,6 +109,7 @@ public class EffectPluginTests
                 Assert.Equal("Neon Nights", saved.Theme);
                 Assert.Equal(160, saved.SettingsFor("rain")!["rainfall"].GetDouble());
                 Assert.Equal(25, saved.SettingsFor("grass")!["wind"].GetDouble());
+                Assert.False(saved.SettingsFor("grass")!["butterflies"].GetBoolean());
                 Assert.Empty(RenderEffects.For(saved));
                 Assert.Null(reopened.Current.Profiles[1].EffectSettings);
             }, CancellationToken.None);
@@ -143,6 +145,11 @@ public class EffectPluginTests
             Check("grass", "height", JsonSerializer.SerializeToElement(150));
             Check("grass", "wind", JsonSerializer.SerializeToElement(0));
             Check("grass", "flowers", JsonSerializer.SerializeToElement(false));
+            Check("grass", "butterflies", JsonSerializer.SerializeToElement(false));
+            var leaves = new Profile("test", "sh", [], Effect: "grass")
+                .WithEffectSetting("grass", "flowers", JsonSerializer.SerializeToElement(false));
+            Assert.False(Draw(leaves).SequenceEqual(Draw(leaves.WithEffectSetting("grass", "butterflies",
+                JsonSerializer.SerializeToElement(false)))));
         }, CancellationToken.None);
     }
 }
