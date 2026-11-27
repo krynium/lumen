@@ -8,6 +8,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using MyConsole.Media;
 using MyConsole.Rendering;
 using System.Text.Json;
@@ -17,7 +18,7 @@ namespace MyConsole;
 
 public sealed partial class SettingsView
 {
-    private static IBrush Brush(string hex) => new SolidColorBrush(Color.Parse(hex));
+    private static IBrush Brush(string hex) => new ImmutableSolidColorBrush(Color.Parse(hex));
     private static readonly IBrush Canvas = Brush("#1B1B1D"), Surface = Brush("#262628"), Line = Brush("#3B3A3C");
     private static readonly IBrush Ink = Brush("#F2EFEB"), Muted = Brush("#B5B2AF"), Accent = Brush("#E6B980");
     private static readonly FontFamily Mono = new("Cascadia Mono, Menlo, Consolas, monospace");

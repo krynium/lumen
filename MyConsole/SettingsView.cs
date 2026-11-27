@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using MyConsole.Profiles;
 using MyConsole.Rendering;
@@ -19,7 +20,7 @@ namespace MyConsole;
 /// </summary>
 public sealed partial class SettingsView : UserControl
 {
-    private static readonly IBrush Bad = new SolidColorBrush(Color.Parse("#F2A39A"));
+    private static readonly IBrush Bad = new ImmutableSolidColorBrush(Color.Parse("#F2A39A"));
 
     private readonly ProfileStore _store;
     private readonly List<Profile> _profiles = [];

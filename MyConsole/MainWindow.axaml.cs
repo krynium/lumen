@@ -16,6 +16,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MyConsole.Profiles;
@@ -26,9 +27,9 @@ namespace MyConsole;
 
 public partial class MainWindow : Window
 {
-    private static readonly IBrush HoverTabBrush = new SolidColorBrush(Color.Parse("#2A2A2A"));
-    private static readonly IBrush ActiveTextBrush = new SolidColorBrush(Color.Parse("#F0F0F0"));
-    private static readonly IBrush InactiveTextBrush = new SolidColorBrush(Color.Parse("#9A9A9A"));
+    private static readonly IBrush HoverTabBrush = new ImmutableSolidColorBrush(Color.Parse("#2A2A2A"));
+    private static readonly IBrush ActiveTextBrush = new ImmutableSolidColorBrush(Color.Parse("#F0F0F0"));
+    private static readonly IBrush InactiveTextBrush = new ImmutableSolidColorBrush(Color.Parse("#9A9A9A"));
 
     private const double TabMinWidth = 128, TabMaxWidth = 220;
 
