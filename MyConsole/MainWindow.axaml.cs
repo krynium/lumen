@@ -340,6 +340,11 @@ public partial class MainWindow : Window
         var right = new MenuItem { Header = "Close Tabs to the Right" };
         right.Click += (_, _) => { foreach (var t in _tabs.Skip(_tabs.IndexOf(tab) + 1).ToList()) CloseTab(t); };
         var menu = new ContextMenu();
+        menu.Opened += (_, _) =>
+        {
+            others.IsEnabled = _tabs.Count > 1;
+            right.IsEnabled = _tabs.IndexOf(tab) < _tabs.Count - 1;
+        };
         menu.Items.Add(duplicate);
         menu.Items.Add(new Separator());
         menu.Items.Add(close);
