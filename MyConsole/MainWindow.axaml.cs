@@ -86,6 +86,7 @@ public partial class MainWindow : Window
         {
             _activityTimer.Stop();
             _noticeTimer.Stop();
+            _findRefresh.Stop();
             foreach (var tab in _tabs) tab.Panes?.CloseAll(closingWindow: true);
             _store.Dispose();
         };
@@ -205,9 +206,11 @@ public partial class MainWindow : Window
             tab.Label.Text = tab.Title;
             if (tab == _active) Title = tab.Title;
         };
+        terminal.GridResized += () => QueueFindRefresh(terminal);
         terminal.OutputReceived += () =>
         {
             if (terminal.IsClosed) return;
+            QueueFindRefresh(terminal);
             terminal.Activity.Output(DateTime.UtcNow);
             if (!IsPaneInView(tab, terminal) && !terminal.Activity.Unread)
             {
@@ -1219,8 +1222,21 @@ public partial class MainWindow : Window
 
     // ---- find bar ----
 
+    private readonly DispatcherTimer _findRefresh = new() { Interval = TimeSpan.FromMilliseconds(180) };
+
+    private void QueueFindRefresh(TerminalControl pane)
+    {
+        if (FindBar.IsVisible && pane == ActiveTerminal && !_findRefresh.IsEnabled && !string.IsNullOrEmpty(FindBox.Text))
+            _findRefresh.Start();
+    }
+
     private void SetUpFindBar()
     {
+        _findRefresh.Tick += (_, _) =>
+        {
+            _findRefresh.Stop();
+            if (FindBar.IsVisible) RunFind(true, true, preserveCurrent: true);
+        };
         void FitFind()
         {
             var width = Math.Clamp(TerminalArea.Bounds.Width - 24, 1, 480);
@@ -1263,11 +1279,11 @@ public partial class MainWindow : Window
         _active?.Terminal?.Focus();
     }
 
-    private void RunFind(bool forward, bool restart)
+    private void RunFind(bool forward, bool restart, bool preserveCurrent = false)
     {
         if (_active?.Terminal is not { } terminal) return;
         var query = FindBox.Text ?? "";
-        var (count, current) = terminal.Find(query, forward, restart, FindCase.IsChecked == true, FindRegex.IsChecked == true);
+        var (count, current) = terminal.Find(query, forward, restart, FindCase.IsChecked == true, FindRegex.IsChecked == true, preserveCurrent);
         FindCount.Text = query.Length == 0 ? "" : count == 0 ? "No matches" : $"{current} of {count}";
     }
 

@@ -85,6 +85,7 @@ public sealed partial class TerminalControl : Control
 
     /// <summary>New output arrived (coalesced, on the UI thread).</summary>
     public event Action? OutputReceived;
+    internal event Action? GridResized;
 
     /// <summary>The program rang the bell.</summary>
     public event Action? BellRang;
@@ -365,7 +366,7 @@ public sealed partial class TerminalControl : Control
                     if (_dragAnchor.HasValue) _dragAnchor = (Math.Min(last, points[3].Line), points[3].Col);
                 }
             }
-            ClearFind();
+            GridResized?.Invoke();
             Repaint();
         }
         return size;

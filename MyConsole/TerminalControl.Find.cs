@@ -38,7 +38,7 @@ public sealed partial class TerminalControl
     }
 
     /// <summary>Searches the whole history (case-insensitive) and jumps to a match. Returns the number of matches and the current one.</summary>
-    public (int Count, int Current) Find(string query, bool forward, bool restart, bool matchCase = false, bool regex = false)
+    public (int Count, int Current) Find(string query, bool forward, bool restart, bool matchCase = false, bool regex = false, bool preserveCurrent = false)
     {
         var emu = _session?.Emulator;
         if (emu is null || query.Length == 0) { ClearFind(); return (0, 0); }
@@ -73,16 +73,17 @@ public sealed partial class TerminalControl
                         list.Add((line, i, query.Length));
                 }
             }
+            var previous = preserveCurrent && _matchIndex >= 0 && _matchIndex < _matchList.Count ? list.IndexOf(_matchList[_matchIndex]) : -1;
             _matchList = list;
             _matchesByLine = list.GroupBy(m => m.Line).ToDictionary(g => g.Key, g => g.Select(m => (m.Col, m.Len)).ToList());
-            _matchIndex = list.Count - 1;                       // start from the newest match, like most terminals
+            _matchIndex = previous >= 0 ? previous : list.Count - 1;                       // start from the newest match, like most terminals
         }
         else if (_matchList.Count > 0)
         {
             _matchIndex = (_matchIndex + (forward ? 1 : -1) + _matchList.Count) % _matchList.Count;
         }
 
-        if (_matchIndex >= 0 && _matchIndex < _matchList.Count) RevealLine(emu, _matchList[_matchIndex].Line);
+        if (!preserveCurrent && _matchIndex >= 0 && _matchIndex < _matchList.Count) RevealLine(emu, _matchList[_matchIndex].Line);
         Repaint();
         return (_matchList.Count, _matchList.Count == 0 ? 0 : _matchIndex + 1);
     }
