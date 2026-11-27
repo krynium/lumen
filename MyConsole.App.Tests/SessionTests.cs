@@ -95,8 +95,11 @@ public class SessionTests
         }, CancellationToken.None);
     }
 
-    [Fact]
-    public async Task Settings_keeps_the_terminal_visible_when_resizing_to_the_minimum_window()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.5)]
+    [InlineData(2)]
+    public async Task Settings_keeps_the_terminal_visible_when_resizing_to_the_minimum_window(double scale)
     {
         using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
         await ui.Dispatch(() =>
@@ -108,6 +111,7 @@ public class SessionTests
             var window = new MainWindow(host, restore: false, profilesPath: profiles);
             try
             {
+                window.SetRenderScaling(scale);
                 window.Show();
                 window.FindControl<Button>("SettingsButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var dock = window.FindControl<Border>("SettingsDock")!;
@@ -132,6 +136,12 @@ public class SessionTests
                         Assert.InRange(point.X, 0, terminal.Bounds.Width - close.Bounds.Width);
                         Assert.InRange(point.Y, 0, terminal.Bounds.Height - close.Bounds.Height);
                     }
+                }
+                if (OperatingSystem.IsWindows())
+                {
+                    window.FindControl<TextBox>("FindBox")!.Focus();
+                    window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+                    Assert.False(window.FindControl<Border>("FindBar")!.IsVisible);
                 }
             }
             finally { window.Close(); }

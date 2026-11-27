@@ -1,0 +1,20 @@
+name: Windows terminal and UI tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet test MyConsole.slnx -c Release --nologo
+      - run: dotnet run --project tools/WindowsUiChecks -c Release -- dist/windows-ui-checks
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-ui-captures
+          path: dist/windows-ui-checks/*.png

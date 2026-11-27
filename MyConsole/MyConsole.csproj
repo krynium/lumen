@@ -32,6 +32,7 @@
       <ProjectReference Include="../Lumen.Effects/Lumen.Effects.csproj" />
       <ProjectReference Include="../effects/*/*.LumenEffect.csproj" />
       <InternalsVisibleTo Include="MyConsole.App.Tests" />
+      <InternalsVisibleTo Include="WindowsUiChecks" />
       <ProjectReference Include="..\MyConsole.Sessions\MyConsole.Sessions.csproj" />
       <ProjectReference Include="..\MyConsole.Terminal\MyConsole.Terminal.csproj" />
       <ProjectReference Include="..\MyConsole.Profiles\MyConsole.Profiles.csproj" />
