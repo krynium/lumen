@@ -51,6 +51,11 @@
                 </StackPanel>
                 </Border>
             </Border>
+            <Border x:Name="BroadcastBanner" DockPanel.Dock="Top" IsVisible="False" Background="#443320" Padding="10,3">
+                <DockPanel><Button x:Name="StopBroadcast" DockPanel.Dock="Right" Content="Turn off" Padding="8,2" />
+                    <TextBlock Text="Broadcasting input to all panes" VerticalAlignment="Center" Foreground="#FFE1A8" />
+                </DockPanel>
+            </Border>
             <Grid x:Name="BodyGrid" ColumnDefinitions="*,Auto">
                 <Grid x:Name="TerminalHost" Background="#1E1E1E" />
                 <!-- Settings dock: sits beside the terminal so edits can be watched live. -->

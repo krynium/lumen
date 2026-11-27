@@ -111,6 +111,7 @@ public partial class MainWindow : Window
             menu.ShowAt(TabListButton);
         };
         NewTabButton.Click += (_, _) => NewTab();
+        StopBroadcast.Click += (_, _) => ToggleBroadcast();
         SettingsButton.Click += (_, _) => OpenSettings();
         ProfilesButton.Click += (_, _) => OpenLauncher();
         TabBar.PointerPressed += OnTabBarPointerPressed;
@@ -786,7 +787,7 @@ public partial class MainWindow : Window
     private void ToggleBroadcast()
     {
         _broadcastInput = !_broadcastInput;
-        ShowNotice(_broadcastInput ? "Broadcast ON: typing goes to every pane" : "Broadcast off", error: _broadcastInput);
+        BroadcastBanner.IsVisible = _broadcastInput;
     }
 
     private async Task SaveSnippetAsync(string name)
