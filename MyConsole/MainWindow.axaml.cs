@@ -870,7 +870,7 @@ public partial class MainWindow : Window
         {
             new("New Tab", ShortcutName("T", false), () => NewTab()),
             new("Split Pane Right", ShortcutName("D", false), () => SplitActive(true)),
-            new("Split Pane Down", ShortcutName("D", true), () => SplitActive(false)),
+            new("Split Pane Down", OperatingSystem.IsMacOS() ? ShortcutName("D", true) : ShortcutName("E", false), () => SplitActive(false)),
             new("Close Pane or Tab", ShortcutName("W", false), CloseActive),
             new("Reopen Closed Tab", ShortcutName("T", true), ReopenClosedTab),
             new("Find…", ShortcutName("F", false), OpenFind),
