@@ -43,6 +43,7 @@ public static partial class ProfileFile
         public Dictionary<string, string>? Env { get; set; }
         public string? FontFamily { get; set; }
         public double? FontSize { get; set; }
+        public bool? BoldIntenseText { get; set; }
         public string? CursorColor { get; set; }
         public string? Theme { get; set; }
         public string? Effect { get; set; }
@@ -101,7 +102,8 @@ public static partial class ProfileFile
                 Media(d.Video, "video", label, messages),
                 string.IsNullOrWhiteSpace(d.Theme) ? null : d.Theme.Trim(),
                 string.IsNullOrWhiteSpace(d.Effect) ? null : d.Effect.Trim(),
-                d.EffectStrength is { } g ? Math.Clamp(g, 0, 1) : null));
+                d.EffectStrength is { } g ? Math.Clamp(g, 0, 1) : null,
+                d.BoldIntenseText ?? true));
         }
 
         if (profiles.Count == 0)
@@ -173,6 +175,7 @@ public static partial class ProfileFile
             Env = p.Env?.ToDictionary(kv => kv.Key, kv => kv.Value),
             FontFamily = p.FontFamily,
             FontSize = p.ConfiguredFontSize,
+            BoldIntenseText = p.BoldIntenseText ? null : false,
             CursorColor = p.CursorColor,
             Image = ToDto(p.Image),
             Video = ToDto(p.Video),

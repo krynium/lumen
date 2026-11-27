@@ -115,6 +115,7 @@ public class ProfileAppearanceTests
     {
         var p = ProfileFile.Parse("""{ "profiles": [ { "name": "a", "command": "/bin/a" } ] }""").Set!.Profiles[0];
         Assert.Null(p.FontFamily);
+        Assert.True(p.BoldIntenseText);
         Assert.Equal(Profile.DefaultFontSize, p.FontSize);
         Assert.Null(p.Image);
         Assert.Null(p.Video);
@@ -155,9 +156,10 @@ public class ProfileAppearanceTests
     public void Appearance_round_trips()
     {
         var set = new ProfileSet([new Profile("a", "/bin/a", [], FontFamily: "Menlo", FontSize: 18, CursorColor: "#112233",
-            Image: new BackgroundMedia("/i.png", 0.2, MediaFit.Center), Video: new BackgroundMedia("/v.mp4", 0.6, MediaFit.Stretch))], "a");
+            Image: new BackgroundMedia("/i.png", 0.2, MediaFit.Center), Video: new BackgroundMedia("/v.mp4", 0.6, MediaFit.Stretch), BoldIntenseText: false)], "a");
         var again = ProfileFile.Parse(ProfileFile.Serialize(set)).Set!.Profiles[0];
         Assert.Equal("Menlo", again.FontFamily);
+        Assert.False(again.BoldIntenseText);
         Assert.Equal(18, again.FontSize);
         Assert.Equal("#112233", again.CursorColor);
         Assert.Equal(new BackgroundMedia("/i.png", 0.2, MediaFit.Center), again.Image);

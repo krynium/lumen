@@ -244,7 +244,7 @@ public sealed partial class TerminalControl
     {
         var attrs = run.Attrs;
         var brush = attrs.HasFlag(CellAttrs.Dim) ? BrushFor(Color.FromArgb((byte)(color.A * 0x99 / 0xFF), color.R, color.G, color.B)) : BrushFor(color);
-        var tf = TypefaceFor(attrs.HasFlag(CellAttrs.Bold), attrs.HasFlag(CellAttrs.Italic));
+        var tf = TypefaceFor(_profile.BoldIntenseText && attrs.HasFlag(CellAttrs.Bold), attrs.HasFlag(CellAttrs.Italic));
         var decorations = new TextDecorationCollection();
         if (attrs.HasFlag(CellAttrs.Underline)) decorations.AddRange(TextDecorations.Underline);
         if (attrs.HasFlag(CellAttrs.Strikethrough)) decorations.AddRange(TextDecorations.Strikethrough);

@@ -17,7 +17,8 @@ public sealed record Profile(
     BackgroundMedia? Video = null,
     string? Theme = null,
     string? Effect = null,
-    double? EffectStrength = null)
+    double? EffectStrength = null,
+    bool BoldIntenseText = true)
 {
     public const string DefaultAccent = "#8E9AAF";
     // Avalonia measures in DIPs. Windows Terminal's 12 pt corresponds to 16 DIPs.

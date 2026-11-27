@@ -24,6 +24,7 @@ Updated as work proceeds. `[x]` = built, compiled and tests pass (UI items are n
 
 ## Daily comfort
 - [x] Windows terminal text defaults to Cascadia Mono at 12 pt with grayscale smoothing. The cell grid remeasures when the window moves between display scales.
+- [x] Profiles can use One Half Dark and turn off bold for intense text, including PowerShell directory names.
 - [x] Find: regex, case toggle (Aa and .* buttons in the find bar)
 - [x] Scrollbar with prompt-mark ticks (drag or click the right edge)
 - [x] Pane zoom (Cmd+Shift+Enter; panes keep running)

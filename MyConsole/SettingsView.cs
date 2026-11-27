@@ -49,6 +49,7 @@ public sealed class SettingsView : UserControl
     private readonly ColorField _accent = new(Color.Parse(Profile.DefaultAccent));
     private readonly AutoCompleteBox _font = new() { MinHeight = 30, MinWidth = 260, PlaceholderText = OperatingSystem.IsWindows() ? "Default (Cascadia Mono / Consolas)" : "Default terminal font", FilterMode = AutoCompleteFilterMode.Contains, MinimumPrefixLength = 0 };
     private readonly NumericUpDown _size = new() { HorizontalAlignment = HorizontalAlignment.Left, Minimum = (decimal)Profile.MinFontSize, Maximum = (decimal)Profile.MaxFontSize, Increment = 1, FormatString = "0.#", Width = 130 };
+    private readonly ToggleSwitch _boldIntenseText = Switch(true);
     private readonly ColorField _fg = new(TerminalPalette.DefaultForeground);
     private readonly ColorField _bg = new(TerminalPalette.DefaultBackground);
     private readonly ColorField _cursor = new(Colors.White);
@@ -330,6 +331,7 @@ public sealed class SettingsView : UserControl
                 Row("Text", _fg),
                 Row("Background", _bg),
                 Row("Cursor", _cursor),
+                Row("Bold for intense text", _boldIntenseText),
             } });
         var effects = Card("Effect", "A visual effect around the text. It works with any theme; a theme can suggest one.",
             new UniformGrid { Columns = 2, ColumnSpacing = 16, Children = { Row("Effect", _effect), Row("Strength", _glow) } });
@@ -587,6 +589,7 @@ public sealed class SettingsView : UserControl
             _accent.SetValue(p.Accent);
             _font.Text = p.FontFamily ?? "";
             _size.Value = (decimal)p.FontSize;
+            _boldIntenseText.IsChecked = p.BoldIntenseText;
             _fg.SetValue(p.Foreground);
             _bg.SetValue(p.Background);
             _cursor.SetValue(p.CursorColor);
@@ -657,6 +660,7 @@ public sealed class SettingsView : UserControl
             if (e.Property == AutoCompleteBox.TextProperty)
                 Edit(p => p with { FontFamily = string.IsNullOrWhiteSpace(_font.Text) ? null : _font.Text.Trim() });
         };
+        _boldIntenseText.IsCheckedChanged += (_, _) => Edit(p => p with { BoldIntenseText = _boldIntenseText.IsChecked == true });
         _size.ValueChanged += (_, e) =>
         {
             if (e.NewValue is { } v) Edit(p => p with { FontSize = Math.Clamp((double)v, Profile.MinFontSize, Profile.MaxFontSize) });
