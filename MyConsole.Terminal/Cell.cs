@@ -36,6 +36,7 @@ public readonly record struct TermColor(uint Packed)
 public struct Cell
 {
     public Rune Char;
+    internal bool Written;  // includes explicitly printed spaces
     public TermColor Fg;
     public TermColor Bg;
     public CellAttrs Attrs;

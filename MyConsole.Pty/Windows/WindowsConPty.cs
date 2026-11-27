@@ -8,7 +8,6 @@ namespace MyConsole.Pty.Windows;
 /// <summary>
 /// PTY backed by the Windows pseudoconsole (ConPTY), following
 /// https://learn.microsoft.com/windows/console/creating-a-pseudoconsole-session.
-/// NOTE: written against the documentation but not run on Windows yet (development was on macOS).
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class WindowsConPty : IPty
@@ -66,7 +65,13 @@ public sealed class WindowsConPty : IPty
             attrList = BuildAttributeList(hPC);
             var startup = new Native.STARTUPINFOEX
             {
-                StartupInfo = new Native.STARTUPINFO { cb = Marshal.SizeOf<Native.STARTUPINFOEX>() },
+                // Null standard handles let ConPTY provide the child's console handles even
+                // when our own stdin/stdout have been redirected by a parent or test runner.
+                StartupInfo = new Native.STARTUPINFO
+                {
+                    cb = Marshal.SizeOf<Native.STARTUPINFOEX>(),
+                    dwFlags = Native.STARTF_USESTDHANDLES,
+                },
                 lpAttributeList = attrList,
             };
 

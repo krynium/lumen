@@ -1,0 +1,20 @@
+name: macOS terminal tests
+
+on:
+  push:
+    branches: [review/terminal-reliability]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet test MyConsole.slnx --configuration Release --nologo

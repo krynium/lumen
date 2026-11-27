@@ -88,14 +88,59 @@ public static class ShellIntegration
 
         _mc_prompt() {
           printf '\e]133;D;%s\a\e]7;file://%s%s\a\e]133;A\a' "$_mc_ec" "${HOSTNAME}" "${PWD// /%20}"
+          _mc_line=; _mc_submissions=0
+          if (( BASH_VERSINFO[0] < 4 )); then
+            _mc_previous=$(HISTTIMEFORMAT= builtin history 1)
+          fi
           _mc_ready=1
         }
         _mc_preexec() {
-          if [[ -n "$_mc_ready" ]]; then _mc_ready=; printf '\e]133;C\a'; fi
+          if [[ -n "$_mc_ready" ]]; then
+            _mc_ready=
+            # Bash 3 has no READLINE_LINE. Use a fresh literal history entry when available.
+            if (( BASH_VERSINFO[0] < 4 )); then
+              local entry pattern='^[[:space:]]*[0-9]+[[:space:]*][[:space:]](.*)$'
+              _mc_line=
+              entry=$(HISTTIMEFORMAT= builtin history 1)
+              if [[ "$entry" != "$_mc_previous" && "$entry" =~ $pattern ]]; then
+                local candidate=${BASH_REMATCH[1]} rest=${BASH_REMATCH[1]} lines=1
+                while [[ "$rest" == *$'\n'* ]]; do rest=${rest#*$'\n'}; lines=$((lines + 1)); done
+                # History can fold a multiline submission into a single line. Never export that approximation.
+                if (( lines == _mc_submissions )); then _mc_line=$candidate; fi
+              fi
+            fi
+            if [[ -n "$_mc_line" ]]; then
+              printf '\e]133;C;cmd64=%s;\a' "$(printf %s "$_mc_line" | base64 | tr -d '\r\n')"
+            else
+              printf '\e]133;C\a'
+            fi
+          fi
         }
         # Our hook runs last, so the commands other tools add to PROMPT_COMMAND are not mistaken for yours.
         PROMPT_COMMAND='_mc_ec=$?; '"${PROMPT_COMMAND:+$PROMPT_COMMAND; }"'_mc_prompt'
-        if [[ -z "$(trap -p DEBUG)" ]]; then trap '_mc_preexec' DEBUG; fi
+        # Capture Readline's actual input before accept-line, including continuation lines.
+        # Preserve custom Enter bindings. Other submission methods still emit plain command marks.
+        _mc_capture_line() {
+          if (( _mc_submissions > 0 )); then _mc_line+=$'\n'; fi
+          _mc_line+=${READLINE_LINE-}
+          _mc_submissions=$((_mc_submissions + 1))
+        }
+        _mc_bind_capture() {
+          local map=$1 key bindings
+          bindings=$(bind -m "$map" -p 2>/dev/null)
+          for key in '\C-m' '\C-j'; do
+            if [[ "$bindings" == *"\"$key\": accept-line"* ]]; then
+              bind -m "$map" -x '"\C-x\C-]":_mc_capture_line'
+              bind -m "$map" '"\e[998~":accept-line'
+              bind -m "$map" "\"$key\":\"\C-x\C-]\e[998~\""
+            fi
+          done
+        }
+        if [[ -z "$(trap -p DEBUG)" ]]; then
+          _mc_bind_capture emacs-standard
+          _mc_bind_capture vi-insertion
+          trap '[[ $BASH_COMMAND == _mc_capture_line ]] || _mc_preexec' DEBUG
+        fi
 
         """;
 
@@ -112,8 +157,11 @@ public static class ShellIntegration
         }
         if (Get-Module -ListAvailable PSReadLine) {
             Set-PSReadLineKeyHandler -Key Enter -ScriptBlock {
-                [Console]::Write("$([char]27)]133;C$([char]7)")
+                $line = ''; $cursor = 0
+                [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
                 [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+                $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($line))
+                [Console]::Write("$([char]27)]133;C;cmd64=$encoded;$([char]7)")
             }
         }
 
@@ -165,7 +213,13 @@ public static class ShellIntegration
           print -n "\e]133;A\a"
           return $ec
         }
-        _mc_preexec() { print -n "\e]133;C\a" }
+        _mc_preexec() {
+          if [[ -n "$1" ]]; then
+            printf '\e]133;C;cmd64=%s;\a' "$(printf %s "$1" | base64 | tr -d '\r\n')"
+          else
+            printf '\e]133;C\a'
+          fi
+        }
         # First in the list, so other prompt tools still see the real exit status.
         precmd_functions=(_mc_precmd ${precmd_functions[@]})
         preexec_functions=(_mc_preexec ${preexec_functions[@]})

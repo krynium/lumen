@@ -14,7 +14,11 @@ Updated as work proceeds. `[x]` = built, compiled and tests pass (UI items are n
 - [x] PowerShell shell integration (tested with real pwsh 7)
 - [x] Profile rendering speed: frame-time overlay (palette → Toggle Frame Timing); seq 1 200000 takes 3 s with and without effects, no slower than Terminal.app; draw avg 2.5 ms
 - [x] Session restore (tabs + folders in session.json; window size already saved; setting to turn off)
-- [ ] Windows backend run-through (needs a Windows machine; cannot verify here)
+- [x] Windows ConPTY contract tests cover input, output, size, exit, disposal and a parent with redirected standard handles.
+- [x] Pane and tab closure explicitly end sessions. Nested splits and reparenting have a live-shell regression test.
+- [x] HTTP(S) terminal hyperlinks and verified local editor references use separate launch paths.
+- [x] Primary history reflows on resize. Command export uses shell-reported text when available and snapshots the most recent completed output.
+- [x] Attention follows the originating pane. Quiet output, possible input prompts and confirmed completion have distinct messages.
 - [~] Windows drive-letter paths: pattern added in FileRefs, untested on Windows
 
 ## Daily comfort

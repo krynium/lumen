@@ -8,6 +8,7 @@ internal static class Native
 {
     private const string Kernel32 = "kernel32.dll";
 
+    public const int STARTF_USESTDHANDLES = 0x100;
     public const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
     public const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     public static readonly IntPtr PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = (IntPtr)0x00020016;

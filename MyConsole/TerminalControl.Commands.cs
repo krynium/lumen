@@ -96,35 +96,15 @@ public sealed partial class TerminalControl
     }
 
     /// <summary>The most recent finished command's text, output and exit status, or null if shell integration has not reported one.</summary>
-    public (string Command, string Output, int Exit)? LastCommand()
+    public (string? Command, string Output, int Exit)? LastCommand()
     {
         var emu = _session?.Emulator;
         if (emu is null) return null;
-        lock (emu.SyncRoot)
-        {
-            var buf = emu.Buffer;
-            var mark = emu.Marks.LastOrDefault(m => m.IsFinished && m.OutputStartLine is not null && m.EndLine is not null);
-            if (mark is null) return null;
-            var from = buf.HistoryLine(mark.OutputStartLine!.Value);
-            var to = buf.HistoryLine(mark.EndLine!.Value - 1);
-            var promptLine = buf.HistoryLine(mark.PromptLine);
-            if (from < 0 || to < from) return null;
-            return (CommandText(buf, promptLine, from), Lines(buf, from, to), mark.ExitCode ?? 0);
-        }
+        lock (emu.SyncRoot) return emu.LastCompletedCommand;
     }
 
     private static string Lines(ScreenBuffer buf, int from, int to) =>
-        string.Join("\n", Enumerable.Range(from, to - from + 1).Select(l => LineText(buf, l).TrimEnd())).TrimEnd();
-
-    /// <summary>The typed command: the prompt line(s) with the prompt itself cut off at its last common marker.</summary>
-    private static string CommandText(ScreenBuffer buf, int promptLine, int outputStart)
-    {
-        if (promptLine < 0) return "";
-        var text = Lines(buf, promptLine, Math.Max(promptLine, outputStart - 1));
-        // Prompts end in a symbol followed by a space; the command is what comes after the last one.
-        var idx = text.LastIndexOfAny(['❯', '$', '%', '>', '#', '➜', '»']);
-        return (idx >= 0 && idx + 1 < text.Length ? text[(idx + 1)..] : text).Trim();
-    }
+        buf.ReadText(from, to).TrimEnd('\n');
 
     /// <summary>Selects the output of the command under the view (or the last one) so it can be copied.</summary>
     public bool SelectLastOutput()
@@ -151,9 +131,10 @@ public sealed partial class TerminalControl
     {
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null || LastCommand() is not { } cmd) return false;
-        var fence = new string('`', Math.Max(3, LongestBacktickRun(cmd.Output) + 1));
+        var fence = new string('`', Math.Max(3, Math.Max(LongestBacktickRun(cmd.Output), LongestBacktickRun(cmd.Command ?? "")) + 1));
         var status = cmd.Exit == 0 ? "" : $"\n(exit status {cmd.Exit})";
-        await clipboard.SetTextAsync($"{fence}console\n$ {cmd.Command}\n{cmd.Output}{status}\n{fence}\n");
+        var commandLine = cmd.Command is null ? "" : $"$ {cmd.Command}\n";
+        await clipboard.SetTextAsync($"{fence}console\n{commandLine}{cmd.Output}{status}\n{fence}\n");
         return true;
     }
 

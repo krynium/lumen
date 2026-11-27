@@ -7,7 +7,7 @@ namespace MyConsole.Terminal;
 /// sequences: <see cref="TerminalEmulator"/> translates sequences into calls on this class.
 /// Not thread-safe; callers synchronise (see <see cref="TerminalEmulator.SyncRoot"/>).
 /// </summary>
-public sealed class ScreenBuffer
+public sealed partial class ScreenBuffer
 {
     public const int MaxScrollback = 5000;
 
@@ -16,7 +16,7 @@ public sealed class ScreenBuffer
     private Cell[][] _grid;
     private readonly List<Cell[]> _scrollback = new();
     private bool _wrapPending;
-    private (int Row, int Col, TermColor Fg, TermColor Bg, CellAttrs Attrs, bool Wrap) _saved;
+    private (int Row, int Col, TermColor Fg, TermColor Bg, CellAttrs Attrs, bool Wrap) _saved, _primarySaved;
 
     public int Cols { get; private set; }
     public int Rows { get; private set; }
@@ -34,7 +34,7 @@ public sealed class ScreenBuffer
     public CellAttrs PenAttrs { get; set; }
     public int PenLink { get; set; }
 
-    /// <summary>Lines that have ever been pushed into scrollback (including ones since discarded).</summary>
+    /// <summary>Absolute line at the top of the primary grid in its current layout.</summary>
     public long PushedTotal { get; private set; }
 
     /// <summary>Lines discarded from the start of scrollback (cap reached or history cleared).</summary>
@@ -107,23 +107,20 @@ public sealed class ScreenBuffer
 
         if (_wrapPending)
         {
-            CursorCol = 0;
-            LineFeed();
-            _wrapPending = false;
+            WrapLine(Cols);
         }
-        if (width == 2 && CursorCol == Cols - 1)
+        if (width == 2 && Cols > 1 && CursorCol == Cols - 1)
         {
             // A wide character does not fit in the last column: pad it and continue on the next line.
             if (!AutoWrap) return;
             _grid[CursorRow][CursorCol] = BlankCell();
-            CursorCol = 0;
-            LineFeed();
+            WrapLine(Cols - 1);
         }
 
         var row = _grid[CursorRow];
         ClearWideHalves(row, CursorCol, width);
-        row[CursorCol] = new Cell { Char = r, Fg = PenFg, Bg = PenBg, Attrs = PenAttrs | (width == 2 ? CellAttrs.Wide : 0), Link = PenLink };
-        if (width == 2)
+        row[CursorCol] = new Cell { Char = r, Written = true, Fg = PenFg, Bg = PenBg, Attrs = PenAttrs | (width == 2 ? CellAttrs.Wide : 0), Link = PenLink };
+        if (width == 2 && Cols > 1)
             row[CursorCol + 1] = new Cell { Char = new Rune(' '), Fg = PenFg, Bg = PenBg, Attrs = PenAttrs | CellAttrs.Continuation, Link = PenLink };
 
         var next = CursorCol + width;
@@ -170,7 +167,20 @@ public sealed class ScreenBuffer
         SetCursor(CursorRow, Math.Min(next, Cols - 1));
     }
 
+    private void WrapLine(int length)
+    {
+        SetWrap(_grid[CursorRow], length);
+        CursorCol = 0;
+        AdvanceRow();
+    }
+
     public void LineFeed()
+    {
+        _wraps.Remove(_grid[CursorRow]);
+        AdvanceRow();
+    }
+
+    private void AdvanceRow()
     {
         if (CursorRow == ScrollBottom) ScrollUp(1);
         else if (CursorRow < Rows - 1) CursorRow++;
@@ -232,9 +242,10 @@ public sealed class ScreenBuffer
         PushedTotal++;
         if (_scrollback.Count > MaxScrollback)
         {
-            var extra = _scrollback.Count - MaxScrollback;
-            _scrollback.RemoveRange(0, extra);
-            Trimmed += extra;
+            // Narrowing a pane may rewrap retained text into more than MaxScrollback rows.
+            // Retire one old row per new row; resizing alone must never erase that text.
+            _scrollback.RemoveAt(0);
+            Trimmed++;
         }
     }
 
@@ -277,6 +288,7 @@ public sealed class ScreenBuffer
     private void EraseCells(int row, int from, int to)
     {
         to = Math.Min(to, Cols);
+        if (to == Cols) _wraps.Remove(_grid[row]);
         for (var c = Math.Max(from, 0); c < to; c++) _grid[row][c] = BlankCell();
     }
 
@@ -322,6 +334,8 @@ public sealed class ScreenBuffer
     {
         if (IsAlternate) return;
         if (saveCursor) SaveCursor();
+        _primarySaved = _saved;
+        _primaryCursor = (CursorRow, CursorCol, _wrapPending);
         IsAlternate = true;
         _alternate = NewGrid(Cols, Rows);
         _grid = _alternate;
@@ -334,28 +348,11 @@ public sealed class ScreenBuffer
         IsAlternate = false;
         _grid = _primary;
         ScrollTop = 0; ScrollBottom = Rows - 1;
+        _saved = _primarySaved;
         if (restoreCursor) RestoreCursor();
     }
 
     // ---- resize / reset ----
-
-    public void Resize(int cols, int rows)
-    {
-        cols = Math.Max(1, cols); rows = Math.Max(1, rows);
-        if (cols == Cols && rows == Rows) return;
-
-        // Keep the cursor line visible when shrinking: push the lines above it into scrollback.
-        var drop = !IsAlternate && CursorRow >= rows ? CursorRow - rows + 1 : 0;
-        for (var i = 0; i < drop; i++) PushScrollback(_primary[i]);
-
-        _primary = Reshape(_primary, drop, cols, rows);
-        _alternate = Reshape(_alternate, IsAlternate && CursorRow >= rows ? CursorRow - rows + 1 : 0, cols, rows);
-        _grid = IsAlternate ? _alternate : _primary;
-        CursorRow -= IsAlternate ? 0 : drop;
-        Cols = cols; Rows = rows;
-        ScrollTop = 0; ScrollBottom = rows - 1;
-        SetCursor(CursorRow, CursorCol);
-    }
 
     private Cell[][] Reshape(Cell[][] old, int skipTop, int cols, int rows)
     {

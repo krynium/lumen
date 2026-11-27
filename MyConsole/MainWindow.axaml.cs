@@ -38,13 +38,6 @@ public partial class MainWindow : Window
         public required Control Content { get; init; }
         public PaneContainer? Panes { get; init; }               // null for the settings tab
         public TerminalControl? Terminal => Panes?.Active;
-        // what the tab has been doing, for the busy / needs-attention indicators
-        public DateTime LastOutput { get; set; }
-        public DateTime? BusySince { get; set; }
-        public DateTime LastAlert { get; set; }
-        public DateTime AttentionSince { get; set; }
-        public string? Attention { get; set; }                   // why the tab wants you, or null
-        public bool Unread { get; set; }
         public SettingsView? Settings { get; init; }
         public required Ellipse Dot { get; init; }
         public required Border Header { get; init; }
@@ -62,9 +55,6 @@ public partial class MainWindow : Window
     private readonly AppSettings _settings;
     private readonly DispatcherTimer _activityTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool _pulse;
-    private static readonly Regex NeedsAnswer = new(
-        @"\(y/n\)|\[y/n\]|\[yes/no\]|\(yes/no\)|do you want to|would you like to|allow (this|once|always)|proceed\?|continue\?|press enter|❯\s*1\.\s*yes|^\s*1\.\s*yes\b|approve",
-        RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
     private NativeMenuItem? _reopenItem, _nextTabItem, _prevTabItem;
     private NativeMenu? _profilesMenu;
     private readonly CommandPalette _palette = new();
@@ -81,9 +71,14 @@ public partial class MainWindow : Window
         _settings = AppSettings.Load(_store.FilePath);
         _activityTimer.Tick += (_, _) => ActivityTick();
         _activityTimer.Start();
-        Activated += (_, _) => { if (_active is not null) ClearAttention(_active); RefreshTabChrome(); };
+        Activated += (_, _) => { _active?.Terminal?.Activity.Acknowledge(); RefreshTabChrome(); };
         _store.Changed += () => Dispatcher.UIThread.Post(OnProfilesChanged);
-        Closed += (_, _) => _store.Dispose();
+        Closed += (_, _) =>
+        {
+            _activityTimer.Stop();
+            foreach (var tab in _tabs) tab.Panes?.CloseAll();
+            _store.Dispose();
+        };
 
         // Leave room for the macOS traffic-light buttons that sit over the title bar.
         TabBarContent.Margin = new Thickness(OperatingSystem.IsMacOS() ? 78 : 8, 0, 0, 0);
@@ -126,12 +121,15 @@ public partial class MainWindow : Window
         var accent = Color.TryParse(profile.Accent, out var a) ? a : Color.Parse(Profile.DefaultAccent);
         var panes = new PaneContainer(profile);
         var tab = AddTab(profile.Name, accent, panes, profile, panes, null);
+        panes.Emptied += () => CloseTab(tab);
         panes.PaneCreated += terminal => AttachPane(tab, panes, terminal);
         panes.ActiveChanged += terminal =>
         {
             tab.Title = string.IsNullOrWhiteSpace(terminal.LastTitle) ? tab.Profile?.Name ?? "" : terminal.LastTitle;
             tab.Label.Text = tab.Title;
+            if (tab == _active && IsActive) terminal.Activity.Acknowledge();
             if (tab == _active) Title = tab.Title;
+            RefreshTabChrome();
         };
         panes.AnnounceFirstPane();
         UpdateMenuState();
@@ -148,20 +146,27 @@ public partial class MainWindow : Window
             tab.Label.Text = tab.Title;
             if (tab == _active) Title = tab.Title;
         };
-        terminal.ShellExited += () =>
+        terminal.OutputReceived += () =>
         {
-            if (!panes.ClosePane(terminal)) CloseTab(tab);      // the last pane of a tab takes the tab with it
-            UpdateMenuState();
+            if (terminal.IsClosed) return;
+            terminal.Activity.Output(DateTime.UtcNow);
+            if (!IsPaneInView(tab, terminal) && !terminal.Activity.Unread)
+            {
+                terminal.Activity.Unread = true;
+                RefreshTabChrome();
+            }
         };
-        terminal.OutputReceived += () => OnOutput(tab);
-        terminal.BellRang += () => RaiseAttention(tab, "rang the bell", alert: !IsActive);
+        terminal.BellRang += () => RaiseAttention(tab, terminal, "rang the bell", alert: !IsActive);
         terminal.NotificationRequested += (title, body) =>
-            RaiseAttention(tab, body.Length > 0 ? body : title, alert: true, title: title.Length > 0 ? title : null, force: true);
+        {
+            terminal.Activity.EndBurst();
+            RaiseAttention(tab, terminal, body.Length > 0 ? body : title, alert: true, title: title, explicitNotice: true);
+        };
         terminal.CommandFinished += (exit, duration) =>
         {
-            if (duration.TotalSeconds < _settings.NotifyAfterSeconds || IsTabInView(tab)) return;
-            if ((DateTime.UtcNow - tab.LastAlert).TotalSeconds < 5) return;          // the quiet-output check already told you
-            RaiseAttention(tab, exit == 0 ? "command finished" : $"command failed (exit {exit})", alert: !IsActive);
+            terminal.Activity.EndBurst();
+            if (duration.TotalSeconds >= _settings.NotifyAfterSeconds)
+                RaiseAttention(tab, terminal, exit == 0 ? "command finished" : $"command failed (exit {exit})", alert: !IsActive);
         };
         terminal.SetShown(tab == _active);
     }
@@ -252,7 +257,7 @@ public partial class MainWindow : Window
             t.Content.IsVisible = t == tab;
             if (t.Panes is not null) foreach (var term in t.Panes.Terminals) term.SetShown(t == tab);
         }
-        ClearAttention(tab);
+        if (IsActive) tab.Terminal?.Activity.Acknowledge();
         RefreshTabChrome();
         Title = tab.Title;
         if (SettingsDock.IsVisible && tab.Profile is { } shown) _settingsView?.SelectProfile(shown.Name);
@@ -328,12 +333,15 @@ public partial class MainWindow : Window
             var bg = t.Terminal?.DefaultBackground ?? SettingsBackground;
             t.Header.Background = on ? new SolidColorBrush(bg) : Brushes.Transparent;
             t.Header.BorderBrush = on ? new SolidColorBrush(t.Accent) : Brushes.Transparent;
-            var busy = IsBusy(t, DateTime.UtcNow);
-            t.Dot.Fill = new SolidColorBrush(t.Attention is not null ? Color.Parse("#FFB454") : t.Accent);
+            var terminals = t.Panes?.Terminals ?? [];
+            var busy = terminals.Any(p => p.Activity.IsBusy(DateTime.UtcNow));
+            var unread = terminals.Any(p => p.Activity.Unread);
+            var notices = terminals.Where(p => p.Activity.Attention is not null).Select(p => p.Activity.Attention).ToArray();
+            t.Dot.Fill = new SolidColorBrush(notices.Length > 0 ? Color.Parse("#FFB454") : t.Accent);
             t.Dot.Opacity = busy && !_pulse ? 0.3 : 1;
-            t.Dot.Width = t.Dot.Height = t.Attention is not null ? 10 : 8;
-            t.Label.FontWeight = t.Attention is not null || t.Unread ? FontWeight.SemiBold : FontWeight.Normal;
-            ToolTip.SetTip(t.Header, t.Attention is not null ? $"{t.Title} — {t.Attention}" : t.Unread ? $"{t.Title} — new output" : null);
+            t.Dot.Width = t.Dot.Height = notices.Length > 0 ? 10 : 8;
+            t.Label.FontWeight = notices.Length > 0 || unread ? FontWeight.SemiBold : FontWeight.Normal;
+            ToolTip.SetTip(t.Header, notices.Length > 0 ? string.Join("\n", notices) : unread ? $"{t.Title} — new output" : null);
             t.Label.Foreground = on ? ActiveTextBrush : InactiveTextBrush;
             t.Close.Foreground = on ? ActiveTextBrush : InactiveTextBrush;
         }
@@ -406,7 +414,8 @@ public partial class MainWindow : Window
         if (tab.Profile is not null) _closedTabs.Push(tab.Profile);
         _tabs.RemoveAt(index);
         Tabs.Children.Remove(tab.Header);
-        TerminalHost.Children.Remove(tab.Content);  // detaching a terminal ends its shell; the settings page saves itself
+        tab.Panes?.CloseAll();
+        TerminalHost.Children.Remove(tab.Content);
 
         if (_tabs.Count == 0) { Close(); return; }
         UpdateTabWidths();
@@ -426,7 +435,7 @@ public partial class MainWindow : Window
     private void CloseActive()
     {
         if (_active is null) return;
-        if (_active.Panes is { HasSplits: true } panes) panes.ClosePane(panes.Active);
+        if (_active.Panes is { } panes) panes.ClosePane(panes.Active);
         else CloseTab(_active);
     }
 
@@ -463,75 +472,47 @@ public partial class MainWindow : Window
 
     // ---- busy / needs-attention tracking ----
 
-    private bool IsTabInView(TabItem tab) => IsActive && tab == _active;
+    private bool IsPaneInView(TabItem tab, TerminalControl pane) =>
+        IsActive && tab == _active && pane == tab.Terminal;
 
-    private void OnOutput(TabItem tab)
+    private void RaiseAttention(TabItem tab, TerminalControl pane, string reason, bool alert, string? title = null, bool explicitNotice = false)
     {
-        var now = DateTime.UtcNow;
-        // A new burst of work starts after a quiet gap; spinners keep one burst going while an agent thinks.
-        if (tab.BusySince is null || now - tab.LastOutput > TimeSpan.FromSeconds(3)) tab.BusySince = now;
-        tab.LastOutput = now;
-        if (!IsTabInView(tab) && !tab.Unread) { tab.Unread = true; RefreshTabChrome(); }
-    }
-
-    /// <summary>Marks a tab as wanting attention and, if you are not looking at the app, tells the desktop.</summary>
-    private void RaiseAttention(TabItem tab, string reason, bool alert, string? title = null, bool force = false)
-    {
-        if (IsTabInView(tab) && !force) return;
+        if (pane.IsClosed || IsPaneInView(tab, pane)) return;
         var body = reason;
-        if (!force && _settings.NotificationPreview && tab.Terminal is { } t)
+        if (!explicitNotice && _settings.NotificationPreview)
         {
-            var tail = NotificationText.Tail(t.TailText(12));
+            var tail = NotificationText.Tail(pane.TailText(12));
             if (tail.Length > 0) body = $"{reason}: {tail}";
         }
-        if (!IsTabInView(tab))
-        {
-            tab.Attention = body;                       // shown when you hover the orange tab
-            tab.AttentionSince = DateTime.UtcNow;
-            RefreshTabChrome();
-        }
-        if (alert && _settings.Notifications && (!IsActive || !IsTabInView(tab)))
-        {
-            tab.LastAlert = DateTime.UtcNow;
-            Notifier.Show(title ?? tab.Title, body);
-        }
-    }
-
-    private void ClearAttention(TabItem tab)
-    {
-        tab.Attention = null;
-        tab.Unread = false;
+        var label = string.IsNullOrWhiteSpace(pane.LastTitle) ? pane.Profile.Name : pane.LastTitle;
+        if (tab.Panes is { HasSplits: true } panes)
+            label = $"{label} · pane {panes.Terminals.ToList().IndexOf(pane) + 1}";
+        pane.Activity.Attention = $"{label} — {body}";
+        RefreshTabChrome();
+        if (alert && _settings.Notifications)
+            Notifier.Show(string.IsNullOrEmpty(title) ? label : $"{label} — {title}", body);
     }
 
     private void ActivityTick()
     {
         var now = DateTime.UtcNow;
         _pulse = !_pulse;
-        var changed = false;
+        var busy = false;
         foreach (var tab in _tabs)
         {
             if (tab.Panes is null) continue;
-
-            // Output has stopped after a stretch of work: it finished, or it is waiting for you.
-            if (tab.BusySince is { } since && now - tab.LastOutput >= TimeSpan.FromMilliseconds(2500))
+            foreach (var pane in tab.Panes.Terminals)
             {
-                var worked = tab.LastOutput - since;
-                tab.BusySince = null;
-                var waiting = NeedsAnswer.IsMatch(tab.Terminal?.TailText(8) ?? "");
-                if (waiting && worked.TotalSeconds >= 1.5)
-                    RaiseAttention(tab, "is waiting for your answer", alert: true);
-                else if (worked.TotalSeconds >= _settings.NotifyAfterSeconds)
-                    RaiseAttention(tab, "finished", alert: !IsActive);
-                changed = true;
+                busy |= pane.Activity.IsBusy(now);
+                if (pane.Activity.OnQuiet(now, _settings.NotifyAfterSeconds, () => pane.TailText(8)) is { } reason)
+                    RaiseAttention(tab, pane, reason, alert: !IsActive || reason.StartsWith("may"));
             }
-            // Looking at a tab for a moment is enough to dismiss its badge.
-            if (tab.Attention is not null && IsTabInView(tab) && (now - tab.AttentionSince).TotalSeconds > 1) { ClearAttention(tab); changed = true; }
         }
-        if (changed || _tabs.Any(t => IsBusy(t, now))) RefreshTabChrome();
+        if (busy || _wasBusy) RefreshTabChrome();
+        _wasBusy = busy;
     }
 
-    private static bool IsBusy(TabItem t, DateTime now) =>
-        t.BusySince is { } since && now - t.LastOutput < TimeSpan.FromMilliseconds(1200) && t.LastOutput - since >= TimeSpan.FromMilliseconds(1500);
+    private bool _wasBusy;
 
     // ---- profile launcher ----
 
@@ -690,7 +671,7 @@ public partial class MainWindow : Window
         ("Previous Prompt", () => ActiveTerminal?.JumpToPrompt(false)),
         ("Next Prompt", () => ActiveTerminal?.JumpToPrompt(true)),
         ("Select Last Command Output", () => ActiveTerminal?.SelectLastOutput()),
-        ("Copy Last Command as Markdown", () => _ = CopyThenNotify(ActiveTerminal?.CopyLastCommandAsMarkdownAsync(), "Copied last command as Markdown")),
+        (ActiveTerminal?.LastCommand()?.Command is null ? "Copy Last Output as Markdown" : "Copy Last Command as Markdown", () => _ = CopyThenNotify(ActiveTerminal?.CopyLastCommandAsMarkdownAsync(), "Copied as Markdown")),
         ("Copy Selection as Markdown", () => _ = CopyThenNotify(ActiveTerminal?.CopySelectionAsMarkdownAsync(), "Copied selection as Markdown")),
         ("Save Transcript…", SaveTranscript),
         ("Zoom Pane (toggle)", () => _active?.Panes?.ToggleZoom()),

@@ -31,7 +31,7 @@ public class ShellIntegrationTests : IDisposable
     [Fact]
     public void Zsh_still_loads_the_users_rc_and_emits_prompt_marks()
     {
-        if (!File.Exists("/bin/zsh")) return;
+        if (!OperatingSystem.IsMacOS()) return;
         // A throwaway HOME with its own .zshrc, so nothing of the real user's setup is touched.
         File.WriteAllText(Path.Combine(_home, ".zshrc"), "export FROM_USER_RC=yes_it_ran\nPROMPT='> '\n");
         var applied = ShellIntegration.Apply("/bin/zsh", new Dictionary<string, string> { ["HOME"] = _home }, Path.Combine(_home, "cfg"))!;
@@ -45,7 +45,7 @@ public class ShellIntegrationTests : IDisposable
             int n;
             while ((n = pty.Output.Read(buf, 0, buf.Length)) > 0)
             {
-                raw.Append(Encoding.UTF8.GetString(buf, 0, n));
+                lock (raw) raw.Append(Encoding.UTF8.GetString(buf, 0, n));
                 emulator.Feed(buf.AsSpan(0, n));
             }
         });
@@ -60,7 +60,7 @@ public class ShellIntegrationTests : IDisposable
         Assert.Contains("\e]133;C", output);                    // command output start
         Assert.Contains("\e]133;D;3", output);                  // exit status of `(exit 3)`
         Assert.Contains("\e]7;file://", output);                // working folder
-        Assert.Contains(emulator.Marks, m => m.ExitCode == 3);
+        Assert.Contains(emulator.Marks, m => m.ExitCode == 3 && m.Command == "echo $FROM_USER_RC; (exit 3)");
     }
 
     private (string Output, TerminalEmulator Emulator) RunShell(string shell, string[] args, string input, string[]? shellArgs = null)
@@ -76,13 +76,13 @@ public class ShellIntegrationTests : IDisposable
             int n;
             while ((n = pty.Output.Read(buf, 0, buf.Length)) > 0)
             {
-                raw.Append(Encoding.UTF8.GetString(buf, 0, n));
+                lock (raw) raw.Append(Encoding.UTF8.GetString(buf, 0, n));
                 emulator.Feed(buf.AsSpan(0, n));
             }
         });
         // Slow starters (PowerShell) drop input typed before their first prompt, so wait for it.
         var waited = 0;
-        while (!raw.ToString().Contains("\e]133;A") && waited < 15000) { Thread.Sleep(100); waited += 100; }
+        while (waited < 15000) { lock (raw) { if (raw.ToString().Contains("\e]133;A")) break; } Thread.Sleep(100); waited += 100; }
         pty.Input.Write(Encoding.UTF8.GetBytes(input));
         pty.Input.Flush();
         Assert.True(reader.Wait(20000), shell + " did not exit; output so far: " + raw);
@@ -92,22 +92,27 @@ public class ShellIntegrationTests : IDisposable
     [Fact]
     public void Bash_login_shell_loads_profile_and_emits_prompt_marks()
     {
-        if (!File.Exists("/bin/bash")) return;
+        if (!OperatingSystem.IsMacOS()) return;
         File.WriteAllText(Path.Combine(_home, ".bash_profile"), "export FROM_USER_RC=yes_it_ran\nPS1='> '\n");
         var (output, emulator) = RunShell("/bin/bash", ["-l"], "echo $FROM_USER_RC; (exit 3)\nexit\n");
         Assert.Contains("yes_it_ran", output);
         Assert.Contains("\e]133;A", output);
         Assert.Contains("\e]133;C", output);
         Assert.Contains("\e]133;D;3", output);
-        Assert.Contains(emulator.Marks, m => m.ExitCode == 3);
+        Assert.Contains(emulator.Marks, m => m.ExitCode == 3 && m.Command == "echo $FROM_USER_RC; (exit 3)");
     }
 
     [Fact]
     public void Pwsh_emits_prompt_marks()
     {
-        var pwsh = new[] { "/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh" }.FirstOrDefault(File.Exists);
+        var pwsh = new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"PowerShell\7\pwsh.exe"), "/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh" }.FirstOrDefault(File.Exists);
         if (pwsh is null) return;
-        var (output, _) = RunShell(pwsh, ["-NoLogo", "-NoProfile"], "Write-Output marker_ok\rexit\r");
+        var (output, emulator) = RunShell(pwsh, ["-NoLogo", "-NoProfile"],
+            "Write-Output marker_ok\rWrite-Output $HOME\rWrite-Output 'x' > result.txt\rWrite-Output 'first\rsecond'\rexit\r");
+        Assert.Contains(emulator.Marks, m => m.Command == "Write-Output marker_ok" && m.ExitCode == 0);
+        Assert.Contains(emulator.Marks, m => m.Command == "Write-Output $HOME");
+        Assert.Contains(emulator.Marks, m => m.Command == "Write-Output 'x' > result.txt");
+        Assert.Contains(emulator.Marks, m => m.Command == "Write-Output 'first\nsecond'");
         Assert.Contains("marker_ok", output);
         Assert.Contains("\e]133;A", output);
         Assert.Contains("\e]133;D;0", output);

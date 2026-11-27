@@ -6,7 +6,7 @@ namespace MyConsole.Terminal;
 /// </summary>
 public sealed class PromptMark
 {
-    public long PromptLine { get; init; }
+    public long PromptLine { get; set; }
     public long? OutputStartLine { get; set; }
     public long? EndLine { get; set; }              // exclusive
     public int? ExitCode { get; set; }

@@ -52,26 +52,12 @@ public sealed partial class TerminalControl
         var emu = _session?.Emulator;
         if (emu is null || _selStart is not { } a || _selEnd is not { } b) return "";
         var (s, e) = Order(a, b);
-        var sbd = new System.Text.StringBuilder();
         lock (emu.SyncRoot)
         {
             var buf = emu.Buffer;
-            var last = buf.ScrollbackCount + buf.Rows - 1;
-            for (var line = Math.Max(0, s.Line); line <= Math.Min(e.Line, last); line++)
-            {
-                var from = line == s.Line ? s.Col : 0;
-                var to = line == e.Line ? Math.Min(e.Col, buf.Cols - 1) : buf.Cols - 1;
-                var row = new System.Text.StringBuilder();
-                for (var c = from; c <= to; c++)
-                {
-                    var cell = buf.CellAtLine(line, c);
-                    if (!cell.Attrs.HasFlag(CellAttrs.Continuation)) row.Append(cell.Char.ToString());
-                }
-                sbd.Append(row.ToString().TrimEnd(' '));
-                if (line < e.Line) sbd.Append('\n');
-            }
+            var last = Math.Min(e.Line, buf.ScrollbackCount + buf.Rows - 1);
+            return buf.ReadText(Math.Max(0, s.Line), last, s.Col, e.Col);
         }
-        return sbd.ToString();
     }
 
     private async System.Threading.Tasks.Task CopyAsync()

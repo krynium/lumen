@@ -18,12 +18,14 @@ public sealed class PaneContainer : Border
 {
     private const double SplitterSize = 5;
     private TerminalControl _active;
+    private readonly HashSet<TerminalControl> _owned = [];
 
     /// <summary>Raised for every terminal that gets created here (the first one included) so the owner can wire its events.</summary>
     public event Action<TerminalControl>? PaneCreated;
 
     /// <summary>Raised when the active pane changes.</summary>
     public event Action<TerminalControl>? ActiveChanged;
+    public event Action? Emptied;
 
     public PaneContainer(Profile profile)
     {
@@ -33,7 +35,11 @@ public sealed class PaneContainer : Border
     }
 
     /// <summary>Call after subscribing to <see cref="PaneCreated"/> so the first pane is announced too.</summary>
-    public void AnnounceFirstPane() => PaneCreated?.Invoke(_active);
+    public void AnnounceFirstPane()
+    {
+        PaneCreated?.Invoke(_active);
+        _active.StartSession();
+    }
 
     public TerminalControl Active => _active;
 
@@ -50,13 +56,15 @@ public sealed class PaneContainer : Border
 
     private void Hook(TerminalControl t)
     {
+        _owned.Add(t);
+        t.ShellExited += () => ClosePane(t);
         t.GotFocus += (_, _) => SetActive(t);
         t.PointerPressed += (_, _) => SetActive(t);
     }
 
     private void SetActive(TerminalControl t)
     {
-        if (_active == t) return;
+        if (_active == t || !_owned.Contains(t)) return;
         _active = t;
         UpdateDimming();
         ActiveChanged?.Invoke(t);
@@ -101,6 +109,7 @@ public sealed class PaneContainer : Border
         Place(fresh, grid, sideBySide, 2);
 
         PaneCreated?.Invoke(fresh);
+        fresh.StartSession();
         _active = fresh;
         UpdateDimming();
         ActiveChanged?.Invoke(fresh);
@@ -134,14 +143,27 @@ public sealed class PaneContainer : Border
         }
     }
 
-    /// <summary>Closes a pane; its sibling takes the whole space. Returns false when it was the last pane.</summary>
-    public bool ClosePane(TerminalControl pane)
+    public void CloseAll()
     {
-        Unzoom();
-        if (pane.Parent is not Grid parent) return false;            // the only pane: the owner closes the tab
+        foreach (var pane in _owned) pane.CloseSession();
+        _owned.Clear();
+        Child = null;
+    }
 
+    public void ClosePane(TerminalControl pane)
+    {
+        if (!_owned.Remove(pane)) return;
+        Unzoom();
+        pane.CloseSession();
+        if (_owned.Count == 0)
+        {
+            Child = null;
+            Emptied?.Invoke();
+            return;
+        }
+        var parent = (Grid)pane.Parent!;
         var sibling = parent.Children.OfType<Control>().First(c => c != pane && c is not GridSplitter);
-        parent.Children.Clear();                                      // detaching the pane ends its shell
+        parent.Children.Clear();
         Replace(parent, sibling);
 
         if (_active == pane)
@@ -151,10 +173,9 @@ public sealed class PaneContainer : Border
             Avalonia.Threading.Dispatcher.UIThread.Post(() => _active.Focus(), Avalonia.Threading.DispatcherPriority.Input);
         }
         UpdateDimming();
-        return true;
     }
 
-    // ---- zoom: show one pane full size without moving it (moving a terminal out of the tree would end its shell) ----
+    // ---- zoom ----
 
     private readonly List<(Grid Grid, string? Columns, string? Rows, List<Control> Hidden, Control Node, int Column, int Row)> _zoomUndo = [];
 

@@ -27,7 +27,8 @@ public sealed class VtParser(ITerminalHandler handler)
     private const int MaxOscBytes = 4096;
     private const int MaxImageOscBytes = 14_000_000;               // inline images (OSC 1337;File=) carry their data in the string
     private static readonly byte[] ImagePrefix = "1337;File="u8.ToArray();
-    private bool _oscImage;
+    private static readonly byte[] CommandPrefix = "133;C;cmd64="u8.ToArray();
+    private int _oscLimit;
 
     private State _state = State.Ground;
     private readonly StringBuilder _intermediates = new();
@@ -55,10 +56,11 @@ public sealed class VtParser(ITerminalHandler handler)
                 case 0x1B: EndString(); _state = State.Escape; ClearSequence(); return;
                 case 0x07 when _state == State.Osc: EndString(); _state = State.Ground; return;
                 default:
-                    if (_state == State.Osc && _osc.Count < (_oscImage ? MaxImageOscBytes : MaxOscBytes))
+                    if (_state == State.Osc && _osc.Count < _oscLimit)
                     {
                         _osc.Add(b);
-                        if (_osc.Count == ImagePrefix.Length) _oscImage = _osc.SequenceEqual(ImagePrefix);
+                        if (_osc.Count == ImagePrefix.Length && _osc.SequenceEqual(ImagePrefix)) _oscLimit = MaxImageOscBytes;
+                        if (_osc.Count == CommandPrefix.Length && _osc.SequenceEqual(CommandPrefix)) _oscLimit = 65536;
                     }
                     return;
             }
@@ -109,7 +111,7 @@ public sealed class VtParser(ITerminalHandler handler)
         if (b < 0x20) handler.Execute(b);
         else if (b <= 0x2F) { _intermediates.Append((char)b); _state = State.EscapeIntermediate; }
         else if (b == '[') { _state = State.CsiEntry; }
-        else if (b == ']') { _osc.Clear(); _oscImage = false; _state = State.Osc; }
+        else if (b == ']') { _osc.Clear(); _oscLimit = MaxOscBytes; _state = State.Osc; }
         else if (b is (byte)'P' or (byte)'X' or (byte)'^' or (byte)'_') { _state = State.StringIgnore; }
         else if (b <= 0x7E) { handler.Esc("", (char)b); _state = State.Ground; }
     }

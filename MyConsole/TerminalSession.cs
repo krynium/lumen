@@ -24,7 +24,9 @@ public sealed class TerminalSession : IDisposable
     /// <summary>Raised once, on a background thread, when the shell exits.</summary>
     public event Action<int>? Exited;
 
-    public TerminalSession(int cols, int rows, Profile profile)
+    public TerminalSession(int cols, int rows, Profile profile) : this(cols, rows, profile, startReading: true) { }
+
+    internal TerminalSession(int cols, int rows, Profile profile, bool startReading)
     {
         Emulator = new TerminalEmulator(cols, rows);
         Emulator.Response += Send;
@@ -37,6 +39,11 @@ public sealed class TerminalSession : IDisposable
         _pty = IPty.Start(new PtyOptions(profile.Command, args, cols, rows, env, cwd));
 
         _reader = new Thread(ReadLoop) { IsBackground = true, Name = "terminal-read" };
+        if (startReading) StartReading();
+    }
+
+    internal void StartReading()
+    {
         _reader.Start();
         _ = _pty.ExitCode.ContinueWith(t => Exited?.Invoke(t.IsCompletedSuccessfully ? t.Result : -1),
             TaskScheduler.Default);

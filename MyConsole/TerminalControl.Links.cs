@@ -25,68 +25,32 @@ public sealed partial class TerminalControl
 {
     // ---- links and dropped files ----
 
-    private string? UrlAt(TerminalEmulator emu, int line, int col)
+    private TerminalLink? UrlAt(TerminalEmulator emu, int line, int col)
     {
         string text;
         lock (emu.SyncRoot)
         {
-            if (emu.LinkUrl(emu.Buffer.CellAtLine(line, col).Link) is { } explicitLink) return explicitLink;     // OSC 8 hyperlink
+            if (emu.LinkUrl(emu.Buffer.CellAtLine(line, col).Link) is { } explicitLink) return TerminalLink.Web(explicitLink);
             text = LineText(emu.Buffer, line);
         }
         foreach (Match m in UrlPattern.Matches(text))
             if (col >= m.Index && col < m.Index + m.Length)
-                return m.Value.TrimEnd('.', ',', ')', ']', ';', ':', '!', '?');
+                return TerminalLink.Web(m.Value.TrimEnd('.', ',', ')', ']', ';', ':', '!', '?'));
         return FileRefAt(emu, text, col);
     }
 
-    private string? FileRefAt(TerminalEmulator emu, string text, int col)
+    private TerminalLink? FileRefAt(TerminalEmulator emu, string text, int col)
     {
         var baseDir = emu.Cwd;
         if (string.IsNullOrEmpty(baseDir) || !Directory.Exists(baseDir)) baseDir = _profile.Cwd;
-        return FileRefs.Resolve(text, col, baseDir);
+        return TerminalLink.LocalReference(text, col, baseDir);
     }
 
-    /// <summary>Opens a web link, or a file (at its line when VS Code is installed).</summary>
-    private static void OpenLink(string link)
+    private static void OpenLink(TerminalLink link)
     {
-        if (link.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { OpenUrl(link); return; }
-        try
-        {
-            string[] candidates =
-            [
-                "/usr/local/bin/code", "/opt/homebrew/bin/code",
-                "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
-            ];
-            var code = candidates.FirstOrDefault(File.Exists);
-            var hasLine = Regex.IsMatch(link, @":\d+(:\d+)?$");
-            ProcessStartInfo psi;
-            if (code is not null && (hasLine || !Directory.Exists(link)))
-            {
-                psi = new ProcessStartInfo(code) { UseShellExecute = false };
-                psi.ArgumentList.Add("-g");
-                psi.ArgumentList.Add(link);
-            }
-            else if (OperatingSystem.IsMacOS()) { psi = new ProcessStartInfo("open") { UseShellExecute = false }; psi.ArgumentList.Add(Regex.Replace(link, @":\d+(:\d+)?$", "")); }
-            else if (OperatingSystem.IsWindows()) psi = new ProcessStartInfo(Regex.Replace(link, @":\d+(:\d+)?$", "")) { UseShellExecute = true };
-            else { psi = new ProcessStartInfo("xdg-open") { UseShellExecute = false }; psi.ArgumentList.Add(Regex.Replace(link, @":\d+(:\d+)?$", "")); }
-            Process.Start(psi);
-        }
-        catch (Exception) { /* nothing sensible to do */ }
-    }
-
-    private static void OpenUrl(string url)
-    {
-        // Only web links are opened, and never through a shell.
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return;
-        try
-        {
-            ProcessStartInfo psi;
-            if (OperatingSystem.IsMacOS()) { psi = new ProcessStartInfo("open") { UseShellExecute = false }; psi.ArgumentList.Add(uri.AbsoluteUri); }
-            else if (OperatingSystem.IsWindows()) psi = new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true };
-            else { psi = new ProcessStartInfo("xdg-open") { UseShellExecute = false }; psi.ArgumentList.Add(uri.AbsoluteUri); }
-            Process.Start(psi);
-        }
-        catch (Exception) { /* no browser available: nothing sensible to do */ }
+        try { if (link.StartInfo() is { } start) Process.Start(start); }
+        catch (System.ComponentModel.Win32Exception) { }
+        catch (IOException) { }
     }
 
     private void OnDrop(object? sender, DragEventArgs e)

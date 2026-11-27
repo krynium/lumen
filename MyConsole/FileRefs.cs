@@ -29,6 +29,7 @@ public static class FileRefs
                 if (string.IsNullOrEmpty(baseDir) || !Directory.Exists(baseDir)) return null;
                 path = Path.GetFullPath(Path.Combine(baseDir, path));
             }
+            if (path.StartsWith(@"\\") || path.StartsWith("//")) return null;
             if (!File.Exists(path) && !Directory.Exists(path)) return null;
             var line = m.Groups["line"].Success ? ":" + m.Groups["line"].Value : "";
             var column = line.Length > 0 && m.Groups["col"].Success ? ":" + m.Groups["col"].Value : "";

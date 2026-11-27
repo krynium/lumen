@@ -88,6 +88,9 @@ public sealed class TerminalEmulator : ITerminalHandler
     /// <summary>A command finished (OSC 133;D). Raised on the feeding thread.</summary>
     public event Action<PromptMark>? CommandFinished;
 
+    // Keep only the latest export. A new prompt or a full-screen program can overwrite the grid.
+    public (string? Command, string Output, int Exit)? LastCompletedCommand { get; private set; }
+
     public CursorShape CursorShape { get; private set; } = CursorShape.Block;
     public bool CursorBlink { get; private set; } = true;
 
@@ -99,7 +102,17 @@ public sealed class TerminalEmulator : ITerminalHandler
 
     public void Resize(int cols, int rows)
     {
-        lock (SyncRoot) Buffer.Resize(cols, rows);
+        lock (SyncRoot) Buffer.Resize(cols, rows, (first, last) =>
+        {
+            foreach (var mark in _marks)
+            {
+                mark.PromptLine = first(mark.PromptLine);
+                if (mark.EndLine is { } end)
+                    mark.EndLine = end == mark.OutputStartLine ? first(end) : last(end - 1) + 1;
+                if (mark.OutputStartLine is { } start) mark.OutputStartLine = first(start);
+            }
+            for (var i = 0; i < _images.Count; i++) _images[i] = _images[i] with { Line = first(_images[i].Line) };
+        });
     }
 
     private void FlushResponses()
@@ -242,7 +255,7 @@ public sealed class TerminalEmulator : ITerminalHandler
     {
         Buffer.EraseInDisplay(mode);
         if (Buffer.IsAlternate) return;
-        if (mode == 3) { _marks.Clear(); _images.Clear(); }
+        if (mode == 3) { _marks.Clear(); _images.Clear(); LastCompletedCommand = null; }
         else if (mode == 2)
         {
             var firstVisible = Buffer.PushedTotal;
@@ -305,6 +318,13 @@ public sealed class TerminalEmulator : ITerminalHandler
                 if (_marks.Count > 2000) _marks.RemoveRange(0, _marks.Count - 2000);
                 break;
             case 'C' when _marks.Count > 0:
+                _marks[^1].Command = null;
+                const string prefix = "C;cmd64=";
+                if (rest.StartsWith(prefix, StringComparison.Ordinal) && rest.EndsWith(';'))
+                {
+                    try { _marks[^1].Command = Encoding.UTF8.GetString(Convert.FromBase64String(rest[prefix.Length..^1])); }
+                    catch (FormatException) { }
+                }
                 _marks[^1].OutputStartLine = line;
                 _marks[^1].StartedAt = DateTime.UtcNow;
                 break;
@@ -316,6 +336,13 @@ public sealed class TerminalEmulator : ITerminalHandler
                 mark.FinishedAt = DateTime.UtcNow;
                 var codeText = rest.Length > 2 ? rest[2..] : "";
                 mark.ExitCode = int.TryParse(codeText.Split(';')[0], out var code) ? code : 0;
+                var start = Buffer.HistoryLine(mark.OutputStartLine!.Value);
+                var last = Buffer.HistoryLine(mark.EndLine.Value - 1);
+                LastCompletedCommand = mark.OutputStartLine == mark.EndLine
+                    ? (mark.Command, "", mark.ExitCode.Value)
+                    : start >= 0 && last >= start
+                        ? (mark.Command, Buffer.ReadText(start, last), mark.ExitCode.Value)
+                        : null;
                 CommandFinished?.Invoke(mark);
                 break;
             }
@@ -519,6 +546,7 @@ public sealed class TerminalEmulator : ITerminalHandler
     private void FullReset()
     {
         _images.Clear();
+        LastCompletedCommand = null;
         Buffer.Reset();
         CursorVisible = true;
         AppCursorKeys = BracketedPaste = MouseSgr = false;

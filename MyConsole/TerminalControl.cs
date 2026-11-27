@@ -69,6 +69,8 @@ public sealed partial class TerminalControl : Control
     /// <summary>The most recent title the program set (empty if none).</summary>
     public string LastTitle => _session?.Emulator.Title ?? "";
     public event Action? ShellExited;
+    internal bool IsClosed { get; private set; }
+    internal PaneActivity Activity { get; } = new();
 
     /// <summary>New output arrived (coalesced, on the UI thread).</summary>
     public event Action? OutputReceived;
@@ -224,6 +226,7 @@ public sealed partial class TerminalControl : Control
     {
         base.OnAttachedToVisualTree(e);
         if (VisualRoot is Window w) { _window = w; w.Activated += OnWindowActivity; w.Deactivated += OnWindowActivity; }
+        _layer.SetActive(_shown);
         UpdateEffectTimer();
         MeasureCell();
         InvalidateArrange();
@@ -260,15 +263,19 @@ public sealed partial class TerminalControl : Control
         _blinkTimer.Stop();
         _effectTimer.Stop();
         if (_window is { } win) { win.Activated -= OnWindowActivity; win.Deactivated -= OnWindowActivity; _window = null; }
-        // Splitting re-parents live panes, which detaches and re-attaches them within one call.
-        // Only end the shell if we are still detached once that has finished.
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            if (this.VisualRoot is not null) { RestartBlink(); UpdateEffectTimer(); return; }
-            _session?.Dispose();
-            _session = null;
-            _layer.Dispose();
-        }, Avalonia.Threading.DispatcherPriority.Send);
+        _layer.SetActive(false);
+    }
+
+    internal void CloseSession()
+    {
+        if (IsClosed) return;
+        IsClosed = true;
+        var session = _session;
+        _session = null;
+        session?.Dispose();
+        _blinkTimer.Stop();
+        _effectTimer.Stop();
+        _layer.Dispose();
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -281,26 +288,25 @@ public sealed partial class TerminalControl : Control
         var rows = Math.Max(1, (int)((finalSize.Height - 2 * PadY) / _cellH));
         if (finalSize.Width < _cellW + 2 * PadX || finalSize.Height < _cellH + 2 * PadY) return size;
 
-        if (_session is null)
+        if (cols != _cols || rows != _rows)
         {
             _cols = cols; _rows = rows;
-            StartSession();
-        }
-        else if (cols != _cols || rows != _rows)
-        {
-            _cols = cols; _rows = rows;
-            _session.Resize(cols, rows);
+            _session?.Resize(cols, rows);
+            _viewOffset = 0;
+            _selStart = _selEnd = null;
+            ClearFind();
             Repaint();
         }
         return size;
     }
 
-    private void StartSession()
+    internal void StartSession()
     {
+        if (IsClosed || _session is not null) return;
         TerminalSession session;
         try
         {
-            session = new TerminalSession(_cols, _rows, _profile);
+            session = new TerminalSession(_cols, _rows, _profile, startReading: false);
         }
         catch (Exception e)
         {
@@ -324,10 +330,11 @@ public sealed partial class TerminalControl : Control
             Repaint();
             DispatcherTimer.RunOnce(Repaint, TimeSpan.FromMilliseconds(160));
         });
-        session.Exited += _ => Dispatcher.UIThread.Post(() => ShellExited?.Invoke());
+        session.Exited += _ => Dispatcher.UIThread.Post(() => { if (_session == session) ShellExited?.Invoke(); });
         session.Emulator.TitleChanged += () =>
             Dispatcher.UIThread.Post(() => TitleChanged?.Invoke(session.Emulator.Title));
         _session = session;
+        session.StartReading();
         MeasureCell();                                  // tells the emulator how big a cell is, for inline images
     }
 
