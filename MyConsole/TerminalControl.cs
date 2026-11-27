@@ -180,11 +180,13 @@ public sealed partial class TerminalControl : Control
     }
 
     /// <summary>A non-interactive control that shows sample output in a profile's look (used by the settings page).</summary>
-    public static TerminalControl CreatePreview(Profile profile)
+    public static TerminalControl CreatePreview(Profile profile) => CreatePreview(profile, PreviewText);
+
+    public static TerminalControl CreatePreview(Profile profile, string text)
     {
         var c = new TerminalControl(profile) { Focusable = false, IsHitTestVisible = false };
-        c._preview = new TerminalEmulator(64, 11);
-        c._preview.Feed(System.Text.Encoding.UTF8.GetBytes(PreviewText));
+        c._preview = new TerminalEmulator(64, Math.Max(11, 1 + text.Count(ch => ch == '\n')));
+        c._preview.Feed(System.Text.Encoding.UTF8.GetBytes(text));
         c.InvalidateMeasure();
         return c;
     }
@@ -236,7 +238,7 @@ public sealed partial class TerminalControl : Control
     private void UpdateEffectTimer()
     {
         var inactive = VisualRoot is Window { IsActive: false };
-        var backdrop = _effects.OfType<ICompositorBackdrop>().FirstOrDefault();
+        var backdrop = _effects.OfType<ICompositorBackdrop>().FirstOrDefault(e => RenderEffects.Interval(e) is not null);
         _animation.Configure(backdrop, _defaultFg, _shown && !IsClosed, inactive);
         var interval = _effects.Where(effect => effect != _animation.ComposedEffect)
             .Select(RenderEffects.Interval).OfType<TimeSpan>().DefaultIfEmpty(TimeSpan.Zero).Min();

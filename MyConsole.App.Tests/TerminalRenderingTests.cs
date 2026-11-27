@@ -107,8 +107,10 @@ public class TerminalRenderingTests
         }, CancellationToken.None);
     }
 
-    [Fact]
-    public async Task Rain_animates_behind_a_static_terminal_and_stops_when_hidden_or_removed()
+    [Theory]
+    [InlineData("rain", typeof(RainEffect))]
+    [InlineData("grass", typeof(GrassEffect))]
+    public async Task Backdrop_animates_behind_a_static_terminal_and_stops_when_hidden_or_removed(string id, Type type)
     {
         using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
         await ui.Dispatch(() =>
@@ -125,12 +127,12 @@ public class TerminalRenderingTests
             {
                 window.Show();
                 var text = Capture();
-                pane.ApplyProfile(plain with { Effect = "rain" });
+                pane.ApplyProfile(plain with { Effect = id });
                 var animation = Assert.Single(pane.GetVisualDescendants().OfType<AnimatedBackdrop>());
-                Assert.IsType<RainEffect>(animation.ComposedEffect);
-                var rain = Capture();
-                Assert.False(text.SequenceEqual(rain));
-                Assert.True(SpinWait.SpinUntil(() => !rain.SequenceEqual(Capture()), TimeSpan.FromSeconds(2)));
+                Assert.IsType(type, animation.ComposedEffect);
+                var withEffect = Capture();
+                Assert.False(text.SequenceEqual(withEffect));
+                Assert.True(SpinWait.SpinUntil(() => !withEffect.SequenceEqual(Capture()), TimeSpan.FromSeconds(2)));
                 pane.SetShown(false);
                 var paused = Capture();
                 Thread.Sleep(100);
@@ -141,10 +143,36 @@ public class TerminalRenderingTests
                 Assert.Null(animation.ComposedEffect);
                 window.Content = pane;
                 Capture();
-                Assert.IsType<RainEffect>(animation.ComposedEffect);
+                Assert.IsType(type, animation.ComposedEffect);
                 pane.ApplyProfile(plain);
                 Assert.Null(animation.ComposedEffect);
                 Assert.Equal(text, Capture());
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Meadow_with_no_wind_keeps_the_plants_visible_without_an_animation()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        await ui.Dispatch(() =>
+        {
+            var plain = new Profile("preview", "sh", []);
+            var pane = TerminalControl.CreatePreview(plain);
+            var window = new Window { Width = 460, Height = 200, Content = pane };
+            try
+            {
+                window.Show();
+                using var before = window.CaptureRenderedFrame()!;
+                pane.ApplyProfile((plain with { Effect = "grass" }).WithEffectSetting("grass", "wind",
+                    System.Text.Json.JsonSerializer.SerializeToElement(0)));
+                using var still = window.CaptureRenderedFrame()!;
+                Assert.Null(Assert.Single(pane.GetVisualDescendants().OfType<AnimatedBackdrop>()).ComposedEffect);
+                Assert.False(Png(before).SequenceEqual(Png(still)));
+                Thread.Sleep(100);
+                using var later = window.CaptureRenderedFrame()!;
+                Assert.Equal(Png(still), Png(later));
             }
             finally { window.Close(); }
         }, CancellationToken.None);

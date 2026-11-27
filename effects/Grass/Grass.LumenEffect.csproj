@@ -7,5 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="../../Lumen.Effects/Lumen.Effects.csproj" />
     <ProjectReference Include="../../MyConsole.Profiles/MyConsole.Profiles.csproj" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.0" />
+    <EmbeddedResource Include="Assets/*.png" LogicalName="Grass.Art.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

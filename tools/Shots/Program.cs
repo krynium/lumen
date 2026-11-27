@@ -63,6 +63,35 @@ Shot("effect-from-theme");
 effect.SelectedItem = "None"; Shot("effect-off");
 Console.WriteLine("wrote " + outDir);
 
+if (args.Contains("--grass"))
+{
+    var meadow = new Profile("Meadow", "sh", [], Background: "#17191B", Foreground: "#E2E4E0",
+        Effect: "grass", FontSize: 18);
+    const string prompt = "\e[38;2;196;213;182mPS C:\\lumen>\e[0m ";
+    var output = string.Join("\r\n", prompt + "ls .\\effects -Directory -Name",
+        "FlickeringNeon", "Glow", "Grass", "Neon", "Rain", "",
+        prompt + "ls .\\effects\\Grass -Filter *.csproj -Name", "Grass.LumenEffect.csproj", "",
+        prompt + "ls .\\effects\\Grass\\Assets -Filter *.png -Name", "bermuda-1.png", "bermuda-2.png",
+        "flower-1.png", "flower-2.png", "meadow-1.png", "meadow-2.png", "meadow-3.png", "meadow-4.png", "", prompt);
+    var terminal = TerminalControl.CreatePreview(meadow, output);
+    var preview = new Window { Width = 840, SizeToContent = SizeToContent.Height, Content = terminal };
+    preview.Show();
+    var motion = args.Contains("--motion");
+    for (var i = 0; i < (motion ? 60 : 1); i++)
+    {
+        Thread.Sleep(50);
+        Dispatcher.UIThread.RunJobs();
+        using var frame = preview.CaptureRenderedFrame();
+        if (i == 0) frame?.Save(Path.Combine(outDir, "grass-terminal.png"), PngBitmapEncoderOptions.Default);
+        if (motion) frame?.Save(Path.Combine(outDir, $"grass-{i:D2}.png"), PngBitmapEncoderOptions.Default);
+    }
+    terminal.ApplyProfile(meadow.WithEffectSetting("grass", "height", System.Text.Json.JsonSerializer.SerializeToElement(180)));
+    Dispatcher.UIThread.RunJobs();
+    using var tall = preview.CaptureRenderedFrame();
+    tall?.Save(Path.Combine(outDir, "grass-tall.png"), PngBitmapEncoderOptions.Default);
+    preview.Close();
+}
+
 if (args.Contains("--picker"))
 {
     var cf = new ColorField(Colors.SeaGreen);
