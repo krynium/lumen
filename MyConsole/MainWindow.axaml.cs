@@ -401,8 +401,11 @@ public partial class MainWindow : Window
             t.Dot.Width = t.Dot.Height = notices.Length > 0 ? 10 : 8;
             t.Label.FontWeight = notices.Length > 0 || unread ? FontWeight.SemiBold : FontWeight.Normal;
             ToolTip.SetTip(t.Header, notices.Length > 0 ? string.Join("\n", notices) : unread ? $"{t.Title} — new output" : t.Title);
-            t.Label.Foreground = on ? ActiveTextBrush : InactiveTextBrush;
-            t.Close.Foreground = on ? ActiveTextBrush : InactiveTextBrush;
+            // Pick the higher-contrast foreground against the selected profile's background.
+            static double Linear(byte channel) => channel <= 10 ? channel / 3294.6 : Math.Pow((channel / 255.0 + 0.055) / 1.055, 2.4);
+            var luminance = 0.2126 * Linear(bg.R) + 0.7152 * Linear(bg.G) + 0.0722 * Linear(bg.B);
+            var ink = on ? luminance > 0.16 ? Brushes.Black : ActiveTextBrush : InactiveTextBrush;
+            t.Label.Foreground = t.Close.Foreground = ink;
         }
     }
 
