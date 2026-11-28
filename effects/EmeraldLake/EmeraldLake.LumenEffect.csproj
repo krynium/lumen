@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Lumen.Effects/Lumen.Effects.csproj" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.0" />
+    <EmbeddedResource Include="Assets/lake.webp" LogicalName="EmeraldLake.lake.webp" />
+  </ItemGroup>
+</Project>

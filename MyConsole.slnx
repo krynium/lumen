@@ -1,12 +1,19 @@
 <Solution>
   <Project Path="Lumen.Effects/Lumen.Effects.csproj" />
   <Project Path="Lumen.Effects.Lighting/Lumen.Effects.Lighting.csproj" />
+  <Project Path="Lumen.Effects.Scenery/Lumen.Effects.Scenery.csproj" />
   <Folder Name="/Effects/">
+    <Project Path="effects/EmeraldLake/EmeraldLake.LumenEffect.csproj" />
     <Project Path="effects/FlickeringNeon/FlickeringNeon.LumenEffect.csproj" />
+    <Project Path="effects/GlasswaterCove/GlasswaterCove.LumenEffect.csproj" />
     <Project Path="effects/Glow/Glow.LumenEffect.csproj" />
     <Project Path="effects/Grass/Grass.LumenEffect.csproj" />
+    <Project Path="effects/KelpForest/KelpForest.LumenEffect.csproj" />
     <Project Path="effects/Neon/Neon.LumenEffect.csproj" />
     <Project Path="effects/Rain/Rain.LumenEffect.csproj" />
+    <Project Path="effects/RainOnClover/RainOnClover.LumenEffect.csproj" />
+    <Project Path="effects/WillowCove/WillowCove.LumenEffect.csproj" />
+    <Project Path="effects/WoodlandBrook/WoodlandBrook.LumenEffect.csproj" />
   </Folder>
   <Project Path="MyConsole.App.Tests/MyConsole.App.Tests.csproj" />
   <Project Path="MyConsole.Media/MyConsole.Media.csproj" />

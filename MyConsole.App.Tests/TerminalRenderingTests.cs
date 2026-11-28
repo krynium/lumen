@@ -110,6 +110,12 @@ public class TerminalRenderingTests
     [Theory]
     [InlineData("rain", typeof(RainEffect))]
     [InlineData("grass", typeof(GrassEffect))]
+    [InlineData("emerald-lake", typeof(EmeraldLakeEffect))]
+    [InlineData("kelp-forest", typeof(KelpForestEffect))]
+    [InlineData("rain-on-clover", typeof(RainOnCloverEffect))]
+    [InlineData("willow-cove", typeof(WillowCoveEffect))]
+    [InlineData("woodland-brook", typeof(WoodlandBrookEffect))]
+    [InlineData("glasswater-cove", typeof(GlasswaterCoveEffect))]
     public async Task Backdrop_animates_behind_a_static_terminal_and_stops_when_hidden_or_removed(string id, Type type)
     {
         using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
@@ -152,8 +158,15 @@ public class TerminalRenderingTests
         }, CancellationToken.None);
     }
 
-    [Fact]
-    public async Task Meadow_with_no_wind_keeps_the_plants_visible_without_an_animation()
+    [Theory]
+    [InlineData("grass", "wind", null, null)]
+    [InlineData("emerald-lake", "breeze", "fish", null)]
+    [InlineData("kelp-forest", "current", "fish", "sunlight")]
+    [InlineData("rain-on-clover", "breeze", "dew", null)]
+    [InlineData("willow-cove", "breeze", "rings", null)]
+    [InlineData("woodland-brook", "current", "leaf", null)]
+    [InlineData("glasswater-cove", "swell", null, "sun")]
+    public async Task Still_scenery_remains_visible_without_scheduling_an_animation(string effect, string wind, string? wildlife, string? lighting)
     {
         using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
         await ui.Dispatch(() =>
@@ -165,8 +178,13 @@ public class TerminalRenderingTests
             {
                 window.Show();
                 using var before = window.CaptureRenderedFrame()!;
-                pane.ApplyProfile((plain with { Effect = "grass" }).WithEffectSetting("grass", "wind",
-                    System.Text.Json.JsonSerializer.SerializeToElement(0)));
+                var profile = (plain with { Effect = effect }).WithEffectSetting(effect, wind,
+                    System.Text.Json.JsonSerializer.SerializeToElement(0));
+                if (wildlife is not null)
+                    profile = profile.WithEffectSetting(effect, wildlife, System.Text.Json.JsonSerializer.SerializeToElement(false));
+                if (lighting is not null)
+                    profile = profile.WithEffectSetting(effect, lighting, System.Text.Json.JsonSerializer.SerializeToElement(0));
+                pane.ApplyProfile(profile);
                 using var still = window.CaptureRenderedFrame()!;
                 Assert.Null(Assert.Single(pane.GetVisualDescendants().OfType<AnimatedBackdrop>()).ComposedEffect);
                 Assert.False(Png(before).SequenceEqual(Png(still)));

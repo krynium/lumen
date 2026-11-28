@@ -24,7 +24,7 @@ public class EffectPluginTests
         {
             var plugins = EffectCatalog.Load(AppContext.BaseDirectory, empty.FullName);
             Assert.Empty(plugins.Messages);
-            string[] names = ["glow", "neon", "neon-flicker", "rain", "grass"];
+            string[] names = ["glow", "neon", "neon-flicker", "rain", "grass", "emerald-lake", "kelp-forest", "glasswater-cove", "woodland-brook", "willow-cove", "rain-on-clover"];
             var assemblies = names.Select(id =>
             {
                 var info = Assert.IsType<EffectInfo>(plugins.Find(id));
@@ -76,6 +76,18 @@ public class EffectPluginTests
                     effect.SelectedItem = installed.Find("grass");
                     Field<Slider>("Wind strength").Value = 25;
                     Field<ToggleSwitch>("Butterflies").IsChecked = false;
+                    effect.SelectedItem = installed.Find("kelp-forest");
+                    Field<Slider>("Water current").Value = 30;
+                    Field<Slider>("Sunlight shimmer").Value = 80;
+                    Field<ToggleSwitch>("Passing fish").IsChecked = false;
+                    effect.SelectedItem = installed.Find("glasswater-cove");
+                    Field<Slider>("Refracted sunlight").Value = 35;
+                    effect.SelectedItem = installed.Find("woodland-brook");
+                    Field<ToggleSwitch>("Drifting leaf").IsChecked = false;
+                    effect.SelectedItem = installed.Find("willow-cove");
+                    Field<Slider>("Willow breeze").Value = 75;
+                    effect.SelectedItem = installed.Find("rain-on-clover");
+                    Field<Slider>("Meadow breeze").Value = 15;
                     effect.SelectedItem = installed.Find("rain");
                     Assert.Equal(-300, Field<NumericUpDown>("Wind velocity").Value);
                     Assert.Equal(0, Field<Slider>("Strength").Value);
@@ -110,6 +122,14 @@ public class EffectPluginTests
                 Assert.Equal(160, saved.SettingsFor("rain")!["rainfall"].GetDouble());
                 Assert.Equal(25, saved.SettingsFor("grass")!["wind"].GetDouble());
                 Assert.False(saved.SettingsFor("grass")!["butterflies"].GetBoolean());
+                var kelp = saved.SettingsFor("kelp-forest")!;
+                Assert.Equal(30, kelp["current"].GetDouble());
+                Assert.Equal(80, kelp["sunlight"].GetDouble());
+                Assert.False(kelp["fish"].GetBoolean());
+                Assert.Equal(35, saved.SettingsFor("glasswater-cove")!["sun"].GetDouble());
+                Assert.False(saved.SettingsFor("woodland-brook")!["leaf"].GetBoolean());
+                Assert.Equal(75, saved.SettingsFor("willow-cove")!["breeze"].GetDouble());
+                Assert.Equal(15, saved.SettingsFor("rain-on-clover")!["breeze"].GetDouble());
                 Assert.Empty(RenderEffects.For(saved));
                 Assert.Null(reopened.Current.Profiles[1].EffectSettings);
             }, CancellationToken.None);
@@ -177,16 +197,16 @@ public class EffectPluginTests
     }
 
     [Fact]
-    public async Task Weather_properties_change_the_rendered_frame()
+    public async Task Nature_effect_properties_change_the_rendered_frame()
     {
         using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
         await ui.Dispatch(() =>
         {
-            var frame = new RenderFrame { Bounds = new Rect(0, 0, 420, 180), Time = 1.7, CellW = 10, CellH = 20,
-                Background = Colors.Black, Foreground = Colors.White, CursorColor = null, HasMedia = false,
-                Runs = [], DrawRun = (_, _, _, _) => { } };
-            byte[] Draw(Profile p)
+            byte[] Draw(Profile p, double time = 1.7)
             {
+                var frame = new RenderFrame { Bounds = new Rect(0, 0, 420, 180), Time = time, CellW = 10, CellH = 20,
+                    Background = Colors.Black, Foreground = Colors.White, CursorColor = null, HasMedia = false,
+                    Runs = [], DrawRun = (_, _, _, _) => { } };
                 using var bitmap = new RenderTargetBitmap(new PixelSize(420, 180), new Vector(96, 96));
                 using (var context = bitmap.CreateDrawingContext()) Assert.Single(RenderEffects.For(p)).Draw(context, frame);
                 using var stream = new MemoryStream();
@@ -205,6 +225,23 @@ public class EffectPluginTests
             Check("grass", "wind", JsonSerializer.SerializeToElement(0));
             Check("grass", "flowers", JsonSerializer.SerializeToElement(false));
             Check("grass", "butterflies", JsonSerializer.SerializeToElement(false));
+            Check("emerald-lake", "breeze", JsonSerializer.SerializeToElement(0));
+            Check("emerald-lake", "fish", JsonSerializer.SerializeToElement(false));
+            Check("kelp-forest", "current", JsonSerializer.SerializeToElement(0));
+            Check("kelp-forest", "sunlight", JsonSerializer.SerializeToElement(0));
+            Check("kelp-forest", "fish", JsonSerializer.SerializeToElement(false));
+            Check("rain-on-clover", "breeze", JsonSerializer.SerializeToElement(0));
+            Check("rain-on-clover", "dew", JsonSerializer.SerializeToElement(false));
+            Check("willow-cove", "breeze", JsonSerializer.SerializeToElement(0));
+            Check("willow-cove", "rings", JsonSerializer.SerializeToElement(false));
+            Check("woodland-brook", "current", JsonSerializer.SerializeToElement(0));
+            Check("woodland-brook", "leaf", JsonSerializer.SerializeToElement(false));
+            Check("glasswater-cove", "swell", JsonSerializer.SerializeToElement(0));
+            Check("glasswater-cove", "sun", JsonSerializer.SerializeToElement(0));
+            var kelp = new Profile("test", "sh", [], Effect: "kelp-forest");
+            var withoutSchool = kelp.WithEffectSetting("kelp-forest", "fish", JsonSerializer.SerializeToElement(false));
+            Assert.Equal(Draw(withoutSchool, 60), Draw(kelp, 60));
+            Assert.False(Draw(withoutSchool, 150).SequenceEqual(Draw(kelp, 150)));
             var leaves = new Profile("test", "sh", [], Effect: "grass")
                 .WithEffectSetting("grass", "flowers", JsonSerializer.SerializeToElement(false));
             Assert.False(Draw(leaves).SequenceEqual(Draw(leaves.WithEffectSetting("grass", "butterflies",

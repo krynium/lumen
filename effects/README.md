@@ -1,6 +1,21 @@
 # Lumen effect plugins
 
-Each effect is an independent .NET 11 class library. Rain, Grass, Soft Glow, Neon and Flickering Neon each produce one `*.LumenEffect.dll`. The terminal draws the selected effect and the settings pane builds an editor from the same plugin definition.
+Each effect is an independent .NET 11 class library and produces one `*.LumenEffect.dll`. The terminal draws the selected effects in stack order, and the settings pane builds each layer’s editor from its plugin definition.
+
+[Emerald Lake](EmeraldLake/EmeraldLakePlugin.cs) includes an original, generated forest-lake image. **Lake breeze** controls the movement of the reflection. **Fish ripples** adds occasional rings. Set the breeze to zero and turn off fish ripples for a still backdrop.
+
+[Kelp Forest](KelpForest/KelpForestPlugin.cs) animates an original underwater image. **Water current** sways the kelp, **Sunlight shimmer** moves light across the sand, and **Passing fish** brings a school through the clearing on entry and about every two and a half minutes thereafter. Set both sliders to zero and switch off the fish for a still scene.
+
+## Photographic scenes
+
+The four photographic scenes below share [Lumen.Effects.Scenery](../Lumen.Effects.Scenery). Each plugin embeds its own artwork, defines its motion in photograph coordinates, and supplies its own editor. Disabling every motion control keeps the original scene visible and stops its animation.
+
+| Scene | Motion controls |
+| --- | --- |
+| [Glasswater Cove](GlasswaterCove/GlasswaterCovePlugin.cs) | Shore swell and refracted sunlight |
+| [Woodland Brook](WoodlandBrook/WoodlandBrookPlugin.cs) | Stream current and a drifting leaf |
+| [Willow Cove](WillowCove/WillowCovePlugin.cs) | Willow breeze and leaf-tip ripples |
+| [Rain on Clover](RainOnClover/RainOnCloverPlugin.cs) | Meadow breeze and a falling dewdrop |
 
 ## Build an effect
 
