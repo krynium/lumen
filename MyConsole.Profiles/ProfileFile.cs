@@ -28,11 +28,13 @@ public static partial class ProfileFile
     private sealed class FileDto
     {
         public string? DefaultProfile { get; set; }
+        public Guid? DefaultProfileId { get; set; }
         public List<ProfileDto>? Profiles { get; set; }
     }
 
     private sealed class ProfileDto
     {
+        public string? Id { get; set; }
         public string? Name { get; set; }
         public string? Command { get; set; }
         public List<string>? Args { get; set; }
@@ -87,6 +89,12 @@ public static partial class ProfileFile
             if (string.IsNullOrWhiteSpace(d.Command)) { messages.Add($"Skipped {label}: missing \"command\"."); continue; }
             if (profiles.Any(p => ProfileSet.Same(p.Name, d.Name))) { messages.Add($"Skipped {label}: duplicate name."); continue; }
 
+            var id = Profile.LegacyId(d.Name);
+            if (d.Id is not null && (!Guid.TryParse(d.Id, out id) || id == Guid.Empty || profiles.Any(p => p.Id == id)))
+            {
+                id = Profile.LegacyId(d.Name);
+                messages.Add($"{label}: invalid or duplicate id; assigned a replacement.");
+            }
             profiles.Add(new Profile(
                 d.Name.Trim(),
                 d.Command.Trim(),
@@ -105,7 +113,7 @@ public static partial class ProfileFile
                 string.IsNullOrWhiteSpace(d.Effect) ? null : d.Effect.Trim(),
                 d.EffectStrength is { } g ? Math.Clamp(g, 0, 1) : null,
                 d.BoldIntenseText ?? true,
-                ReadEffectSettings(d.EffectSettings, label, messages)));
+                ReadEffectSettings(d.EffectSettings, label, messages)) { Id = id });
         }
 
         if (profiles.Count == 0)
@@ -114,10 +122,11 @@ public static partial class ProfileFile
             return new ParseResult(null, messages);
         }
 
-        if (!string.IsNullOrWhiteSpace(dto.DefaultProfile) && !profiles.Any(p => ProfileSet.Same(p.Name, dto.DefaultProfile)))
+        var chosen = profiles.FirstOrDefault(p => ProfileSet.Same(p.Name, dto.DefaultProfile ?? "")) ?? profiles.FirstOrDefault(p => p.Id == dto.DefaultProfileId);
+        if (!string.IsNullOrWhiteSpace(dto.DefaultProfile) && chosen is null)
             messages.Add($"defaultProfile \"{dto.DefaultProfile}\" does not exist; using \"{profiles[0].Name}\".");
 
-        return new ParseResult(new ProfileSet(profiles, dto.DefaultProfile ?? ""), messages);
+        return new ParseResult(new ProfileSet(profiles, chosen?.Name ?? ""), messages);
     }
 
     private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>>? ReadEffectSettings(JsonElement? settings, string label, List<string> messages)
@@ -188,8 +197,10 @@ public static partial class ProfileFile
     public static string Serialize(ProfileSet set) => JsonSerializer.Serialize(new FileDto
     {
         DefaultProfile = set.Default.Name,
+        DefaultProfileId = set.Default.Id,
         Profiles = set.Profiles.Select(p => new ProfileDto
         {
+            Id = p.Id.ToString(),
             Name = p.Name,
             Command = p.Command,
             Args = [.. p.Args],

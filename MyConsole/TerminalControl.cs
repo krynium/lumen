@@ -385,7 +385,7 @@ public sealed partial class TerminalControl : Control
             {
                 _session = attachment;
                 ObserveSession(attachment.Session);
-                if (!string.Equals(_profile.Name, attachment.Session.Profile.Name, StringComparison.OrdinalIgnoreCase))
+                if (_profile.Id != attachment.Session.Profile.Id)
                     ApplyProfile(attachment.Session.Profile);
             }
         }

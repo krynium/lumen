@@ -22,7 +22,7 @@ public sealed class SessionHost : IDisposable
     {
         lock (_gate)
             foreach (var entry in _entries.Values)
-                if (string.Equals(entry.Session.Profile.Name, oldName, StringComparison.OrdinalIgnoreCase))
+                if (entry.Session.Profile.Id == profile.Id)
                     entry.Session.Profile = profile;
         ProfileRenamed?.Invoke(oldName, profile);
     }

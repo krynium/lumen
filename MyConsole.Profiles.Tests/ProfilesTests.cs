@@ -4,6 +4,20 @@ namespace MyConsole.Profiles.Tests;
 
 public class ProfileFileTests
 {
+    [Fact]
+    public void Saved_and_legacy_workspace_references_follow_a_renamed_profile()
+    {
+        var original = ProfileFile.Parse(Good).Set!;
+        var old = original.Profiles[0];
+        var changed = old with { Name = "Build shell" };
+        var replacement = new Profile(old.Name, "different-shell", []);
+        var file = ProfileFile.Serialize(new ProfileSet([original.Default, changed, replacement], original.Default.Name));
+        var reopened = ProfileFile.Parse(file).Set!;
+        Assert.Equal(changed.Id, reopened.Find(old.Id, old.Name)!.Id);
+        Assert.Equal(changed.Id, reopened.Find(null, old.Name)!.Id);
+        Assert.Equal(replacement.Id, reopened.Find(replacement.Id, old.Name)!.Id);
+    }
+
     private const string Good = """
         {
           "defaultProfile": "PowerShell",

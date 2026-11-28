@@ -74,7 +74,7 @@ public sealed class PaneContainer : Border
         {
             if (node is TerminalControl pane) return new ShellPane(pane.Profile.Name,
                 pane.WorkingDirectory ?? pane.Profile.Cwd, includeSessionIds ? pane.SessionId : null,
-                pane.KeepRunning, pane == _active);
+                pane.KeepRunning, pane == _active, pane.Profile.Id);
 
             var grid = (Grid)node;
             var zoom = _zoomUndo.FirstOrDefault(z => z.Grid == grid);

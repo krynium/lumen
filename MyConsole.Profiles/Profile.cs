@@ -23,6 +23,15 @@ public sealed record Profile(
     bool BoldIntenseText = true,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>>? EffectSettings = null)
 {
+    public Guid Id { get; init; } = Guid.NewGuid();
+
+    // Files written before profile IDs use the same identity in every window, including after a restart.
+    internal static Guid LegacyId(string name)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes("Lumen profile\n" + name.Trim().ToUpperInvariant());
+        return new Guid(System.Security.Cryptography.SHA256.HashData(bytes).AsSpan(0, 16));
+    }
+
     public IReadOnlyDictionary<string, JsonElement>? SettingsFor(string effectId) =>
         EffectSettings?.GetValueOrDefault(effectId);
 
@@ -59,12 +68,26 @@ public sealed class ProfileSet
     public ProfileSet(IReadOnlyList<Profile> profiles, string defaultName)
     {
         if (profiles.Count == 0) throw new ArgumentException("A profile set needs at least one profile.", nameof(profiles));
-        Profiles = profiles;
-        Default = profiles.FirstOrDefault(p => Same(p.Name, defaultName)) ?? profiles[0];
+        var seen = new HashSet<Guid>();
+        Profiles = profiles.Select(p =>
+        {
+            if (seen.Add(p.Id)) return p;
+            var id = Profile.LegacyId(p.Name);
+            while (!seen.Add(id)) id = Guid.NewGuid();
+            return p with { Id = id };
+        }).ToArray();
+        Default = Profiles.FirstOrDefault(p => Same(p.Name, defaultName)) ?? Profiles[0];
     }
 
     public IReadOnlyList<Profile> Profiles { get; }
     public Profile Default { get; }
+
+    public Profile? Find(Guid? id, string name)
+    {
+        if (id is { } stable) return Profiles.FirstOrDefault(p => p.Id == stable);
+        var legacy = Profile.LegacyId(name);
+        return Profiles.FirstOrDefault(p => p.Id == legacy) ?? Profiles.FirstOrDefault(p => Same(p.Name, name));
+    }
 
     internal static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 }

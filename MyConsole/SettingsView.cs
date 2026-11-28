@@ -347,7 +347,7 @@ public sealed partial class SettingsView : UserControl
     {
         var basis = duplicateOf ?? _store.Current.Default;
         var name = UniqueName(duplicateOf is null ? "New Profile" : $"{duplicateOf.Name} copy");
-        _profiles.Add(basis with { Name = name });
+        _profiles.Add(basis with { Name = name, Id = Guid.NewGuid() });
         RefreshList(_profiles.Count - 1);
         QueueSave();
     }

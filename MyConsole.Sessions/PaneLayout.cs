@@ -9,6 +9,6 @@ namespace MyConsole.Sessions;
 public abstract record PaneLayout;
 
 public sealed record ShellPane(string Profile, string? Cwd = null, Guid? SessionId = null,
-    bool KeepRunning = false, bool Active = false) : PaneLayout;
+    bool KeepRunning = false, bool Active = false, Guid? ProfileId = null) : PaneLayout;
 
 public sealed record SplitPane(bool SideBySide, double FirstShare, PaneLayout First, PaneLayout Second) : PaneLayout;

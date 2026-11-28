@@ -155,14 +155,14 @@ public partial class MainWindow : Window
 
     private Profile ResolveShell(ShellPane shell)
     {
-        var profile = Profiles.Profiles.FirstOrDefault(p => string.Equals(p.Name, shell.Profile, StringComparison.OrdinalIgnoreCase)) ?? Profiles.Default;
+        var profile = Profiles.Find(shell.ProfileId, shell.Profile) ?? Profiles.Default;
         return Directory.Exists(shell.Cwd) ? profile with { Cwd = shell.Cwd } : profile;
     }
 
     private bool OpenDetached(TerminalSession session)
     {
         if (_sessions.TryAttach(session.Id) is not { } attachment) return false;
-        NewTab(session.Profile, attachment: attachment);
+        NewTab(Profiles.Find(session.Profile.Id, session.Profile.Name) ?? session.Profile, attachment: attachment);
         return true;
     }
 
@@ -173,7 +173,7 @@ public partial class MainWindow : Window
 
         var accent = Color.TryParse(profile.Accent, out var a) ? a : Color.Parse(Profile.DefaultAccent);
         var panes = layout is null
-            ? new PaneContainer(_sessions, new ShellPane(profile.Name, KeepRunning: attachment is not null), _ => profile, false)
+            ? new PaneContainer(_sessions, new ShellPane(profile.Name, KeepRunning: attachment is not null, ProfileId: profile.Id), _ => profile, false)
             : new PaneContainer(_sessions, layout, ResolveShell, reconnect);
         var tab = AddTab(profile.Name, accent, panes, profile, panes, null);
         panes.Emptied += () => CloseTab(tab);
@@ -492,7 +492,7 @@ public partial class MainWindow : Window
         foreach (var tab in _tabs)
         {
             if (tab.Panes is not { } panes) continue;
-            foreach (var pane in panes.Terminals.Where(p => string.Equals(p.Profile.Name, oldName, StringComparison.OrdinalIgnoreCase)))
+            foreach (var pane in panes.Terminals.Where(p => p.Profile.Id == profile.Id))
                 pane.ApplyProfile(profile);
             tab.Profile = panes.Active.Profile;
             if (tab.Profile.Name == profile.Name && string.IsNullOrWhiteSpace(panes.Active.LastTitle))
@@ -511,7 +511,7 @@ public partial class MainWindow : Window
         ApplyProfilesToTabs();
     }
 
-    /// <summary>Open terminals pick up changed looks (matched by profile name); their shells keep running.</summary>
+    /// <summary>Open terminals pick up changed looks (matched by ID); their shells keep running.</summary>
     private void ApplyProfilesToTabs()
     {
         foreach (var t in _tabs)
@@ -519,7 +519,7 @@ public partial class MainWindow : Window
             if (t.Panes is null || t.Profile is null) continue;
             foreach (var pane in t.Panes.Terminals)
             {
-                var fresh = Profiles.Profiles.FirstOrDefault(p => string.Equals(p.Name, pane.Profile.Name, StringComparison.OrdinalIgnoreCase));
+                var fresh = Profiles.Find(pane.Profile.Id, pane.Profile.Name);
                 if (fresh is not null && fresh != pane.Profile) pane.ApplyProfile(fresh);
             }
             t.Profile = t.Panes.Active.Profile;
@@ -566,7 +566,7 @@ public partial class MainWindow : Window
 
     private void ReopenClosedTab()
     {
-        if (_closedTabs.TryPop(out var closed)) NewTab(closed.Profile, closed.Layout);
+        if (_closedTabs.TryPop(out var closed)) NewTab(Profiles.Find(closed.Profile.Id, closed.Profile.Name) ?? closed.Profile, closed.Layout);
         UpdateMenuState();
     }
 
@@ -861,7 +861,7 @@ public partial class MainWindow : Window
     private List<WorkspaceTab> CaptureTabs(bool includeSessionIds) =>
         _tabs.Where(t => t.Panes?.Terminals.Count > 0)
             .Select(t => new WorkspaceTab(t.Terminal!.Profile.Name, t.Terminal.WorkingDirectory ?? t.Terminal.Profile.Cwd,
-                Layout: t.Panes!.Capture(includeSessionIds), Selected: t == _active)).ToList();
+                Layout: t.Panes!.Capture(includeSessionIds), Selected: t == _active, ProfileId: t.Terminal.Profile.Id)).ToList();
 
     private void SaveWorkspace(string name)
     {
@@ -877,7 +877,7 @@ public partial class MainWindow : Window
         foreach (var wt in ws.Tabs)
         {
             if (wt is null) continue;
-            var profile = ResolveShell(new ShellPane(wt.Profile, wt.Cwd));
+            var profile = ResolveShell(new ShellPane(wt.Profile, wt.Cwd, ProfileId: wt.ProfileId));
             var tab = NewTab(profile, wt.Layout, reconnect);
             if (wt.Selected) selected = tab;
             var target = tab.Terminal!;
