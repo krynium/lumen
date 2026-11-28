@@ -47,6 +47,7 @@ public sealed partial class TerminalControl : Control
     internal bool KeepRunning { get; set; }
     private Color[]? _ansi;                        // the profile's theme colors, or null for the built-in palette
     private double _cellW = 8, _cellH = 17;
+    internal Size MinimumPreviewSize => new(32 * _cellW + 2 * PadX, 3 * _cellH + 2 * PadY);
     private PixelSize _cellPixels = new(8, 17);
     private double _renderScale = 1;
     private int _cols = 80, _rows = 24;

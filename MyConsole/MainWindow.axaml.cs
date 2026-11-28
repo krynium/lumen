@@ -97,7 +97,7 @@ public partial class MainWindow : Window
         };
 
         // Leave room for the macOS traffic-light buttons that sit over the title bar.
-        TabBarContent.Margin = new Thickness(OperatingSystem.IsMacOS() ? 78 : 8, 0, 0, 0);
+        TabBarContent.Margin = new Thickness(OperatingSystem.IsMacOS() ? 78 : 8, 0, 12, 0);
         ProfilesButton.SetValue(ToolTip.TipProperty, $"Choose a profile ({ShortcutName("O", secondary: false)})");
         NewTabButton.SetValue(ToolTip.TipProperty, $"New tab ({ShortcutName("T", secondary: false)})");
 
@@ -121,10 +121,16 @@ public partial class MainWindow : Window
         SettingsButton.Click += (_, _) => OpenSettings();
         ProfilesButton.Click += (_, _) => OpenLauncher();
         TabBar.PointerPressed += OnTabBarPointerPressed;
-        void ReserveWindowControls() => TabStripArea.Margin = new Thickness(0, 0,
-            OperatingSystem.IsWindows() && WindowState != WindowState.FullScreen ? 192 : 0, 0);
-        ReserveWindowControls();
-        PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) ReserveWindowControls(); };
+        if (OperatingSystem.IsWindows())
+        {
+            Opened += (_, _) => ScheduleCaptionLayout();
+            ScalingChanged += (_, _) => ScheduleCaptionLayout();
+            SizeChanged += (_, _) => ScheduleCaptionLayout();
+            PropertyChanged += (_, e) =>
+            {
+                if (e.Property == WindowStateProperty || e.Property == WindowDecorationsThemeProperty) ScheduleCaptionLayout();
+            };
+        }
         TabStripArea.SizeChanged += (_, _) => UpdateTabWidths();
         AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
 
@@ -213,7 +219,11 @@ public partial class MainWindow : Window
             if (tab == _active) Title = tab.Title;
             RefreshTabChrome();
         };
-        terminal.GridResized += () => QueueFindRefresh(terminal);
+        terminal.GridResized += () =>
+        {
+            QueueFindRefresh(terminal);
+            if (terminal == ActiveTerminal && SettingsDock.IsVisible) FitSettingsDock();
+        };
         terminal.OutputReceived += () =>
         {
             if (terminal.IsClosed) return;
@@ -431,8 +441,35 @@ public partial class MainWindow : Window
 
     private SettingsView? _settingsView;
     private bool _draggingDock;
+    private bool _captionLayoutPending;
+    private void ScheduleCaptionLayout()
+    {
+        if (_captionLayoutPending) return;
+        _captionLayoutPending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _captionLayoutPending = false;
+            var right = Bounds.Width;
+            if (WindowState != WindowState.FullScreen && this.GetVisualParent() is { } host)
+            {
+                // The chrome lives beside the Window in Avalonia's top-level host.
+                foreach (var button in host.GetVisualChildren().Where(layer => layer != this)
+                             .SelectMany(layer => layer.GetVisualDescendants()).OfType<Button>())
+                {
+                    var role = Avalonia.Controls.Chrome.WindowDecorationProperties.GetElementRole(button);
+                    if (role is not (WindowDecorationsElementRole.CloseButton or WindowDecorationsElementRole.MinimizeButton
+                        or WindowDecorationsElementRole.MaximizeButton or WindowDecorationsElementRole.FullScreenButton)) continue;
+                    if (button.IsEffectivelyVisible && button.Bounds.Width > 0 && button.TranslatePoint(default, this) is { } p)
+                        right = Math.Min(right, p.X);
+                }
+            }
+            TabStripArea.Margin = new Thickness(0, 0, Math.Max(0, Bounds.Width - right), 0);
+        }, DispatcherPriority.Loaded);
+    }
+
     private double _preferredDockWidth = 440, _preferredDockHeight = 420;
-    private bool StackSettings => BodyGrid.Bounds.Width < 680;
+    private Size TerminalMinimum => ActiveTerminal?.MinimumPreviewSize ?? new Size(300, 64);
+    private bool StackSettings => BodyGrid.Bounds.Width < SettingsDock.MinWidth + TerminalMinimum.Width;
 
     private void FitSettingsDock()
     {
@@ -440,8 +477,9 @@ public partial class MainWindow : Window
         var stacked = StackSettings;
         Grid.SetColumn(SettingsDock, stacked ? 0 : 1);
         Grid.SetRow(SettingsDock, stacked ? 1 : 0);
-        SettingsDock.Width = stacked ? double.NaN : Math.Clamp(_preferredDockWidth, 340, Math.Max(340, size.Width * 0.70));
-        SettingsDock.Height = stacked ? Math.Min(_preferredDockHeight, Math.Clamp(size.Height - 64, 0, size.Height * 0.72)) : double.NaN;
+        SettingsDock.Width = stacked ? double.NaN : Math.Clamp(_preferredDockWidth, SettingsDock.MinWidth, Math.Max(SettingsDock.MinWidth, size.Width - TerminalMinimum.Width));
+        var previewHeight = Math.Max(TerminalMinimum.Height, FindBar.IsVisible ? FindBar.DesiredSize.Height : 0);
+        SettingsDock.Height = stacked ? Math.Min(_preferredDockHeight, Math.Max(SettingsDock.MinHeight, size.Height - previewHeight)) : double.NaN;
         SettingsDock.BorderThickness = stacked ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
         DockGrip.HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         DockGrip.VerticalAlignment = stacked ? VerticalAlignment.Top : VerticalAlignment.Stretch;
@@ -470,7 +508,7 @@ public partial class MainWindow : Window
                 if (!_draggingDock) return;
                 var point = e.GetPosition(BodyGrid);
                 if (StackSettings) _preferredDockHeight = Math.Max(160, BodyGrid.Bounds.Height - point.Y);
-                else _preferredDockWidth = Math.Max(340, BodyGrid.Bounds.Width - point.X);
+                else _preferredDockWidth = Math.Max(SettingsDock.MinWidth, BodyGrid.Bounds.Width - point.X);
                 FitSettingsDock();
             };
         }
@@ -581,10 +619,19 @@ public partial class MainWindow : Window
     private void UpdateTabWidths()
     {
         if (_tabs.Count == 0) return;
-        var buttons = NewTabButton.Width + NewTabButton.Margin.Left + ProfilesButton.Width + SettingsButton.Width;
-        var available = TabStripArea.Bounds.Width - TabBarContent.Margin.Left - buttons - 12;
+        var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
+        double available = TabStripArea.Bounds.Width - TabBarContent.Margin.Left - TabBarContent.Margin.Right;
+        foreach (var button in TabBarContent.Children.OfType<Button>().Where(b => b != TabListButton && b.IsVisible))
+        {
+            button.Measure(unbounded);
+            available -= button.DesiredSize.Width;
+        }
         TabListButton.IsVisible = available < _tabs.Count * TabMinWidth && _tabs.Count > 1;
-        if (TabListButton.IsVisible) available -= TabListButton.Width;
+        if (TabListButton.IsVisible)
+        {
+            TabListButton.Measure(unbounded);
+            available -= TabListButton.DesiredSize.Width;
+        }
         available = Math.Max(1, available);
         TabViewport.MaxWidth = available;
         var width = Math.Clamp(available / _tabs.Count, Math.Min(available, TabMinWidth), TabMaxWidth);
@@ -1300,12 +1347,25 @@ public partial class MainWindow : Window
         {
             var width = Math.Clamp(TerminalArea.Bounds.Width - 24, 1, 480);
             FindBar.Width = width;
-            bool stacked = width < 345;
+            var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
+            double toolsWidth = 0;
+            foreach (var tool in FindTools.Children)
+            {
+                tool.Measure(unbounded);
+                toolsWidth += tool.DesiredSize.Width;
+            }
+            bool stacked = width < FindBar.Padding.Left + FindBar.Padding.Right + FindBar.BorderThickness.Left
+                + FindBar.BorderThickness.Right + FindBox.MinWidth + toolsWidth;
             Grid.SetColumnSpan(FindBox, stacked ? 2 : 1);
             Grid.SetColumn(FindTools, stacked ? 0 : 1);
             Grid.SetColumnSpan(FindTools, stacked ? 2 : 1);
             Grid.SetRow(FindTools, stacked ? 1 : 0);
         }
+        FindBar.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && FindBar.IsVisible) FitFind();
+        };
+        FindBar.SizeChanged += (_, _) => { if (SettingsDock.IsVisible && StackSettings) FitSettingsDock(); };
         TerminalArea.SizeChanged += (_, _) => FitFind();
         FitFind();
         FindBox.TextChanged += (_, _) => RunFind(forward: true, restart: true);
