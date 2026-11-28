@@ -11,7 +11,7 @@ public static class PaletteFilter
     {
         var words = (query ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return items
-            .Where(i => words.All(w => i.Title.Contains(w, StringComparison.OrdinalIgnoreCase) || i.Hint.Contains(w, StringComparison.OrdinalIgnoreCase)))
+            .Where(i => words.All(w => i.Title.Contains(w, StringComparison.OrdinalIgnoreCase) || i.Hint.Contains(w, StringComparison.OrdinalIgnoreCase) || i.SearchText?.Contains(w, StringComparison.OrdinalIgnoreCase) == true))
             .OrderBy(i => words.Length > 0 && words.All(w => i.Title.Contains(w, StringComparison.OrdinalIgnoreCase)) ? 0 : 1)
             .ToList();
     }

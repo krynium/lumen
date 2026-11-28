@@ -169,7 +169,8 @@ public sealed partial class SettingsView
         {
             Card("Profile identity", null, Row("Name", _name), SettingRow("Tab color", null, _accent)),
             Card("Launch", null, Row("Command", _command), Row("Arguments", _args, "Enter one argument per line."),
-                Row("Starting folder", _cwd, "Leave empty to start in your home folder."))
+                Row("Starting folder", _cwd, "Leave empty to start in your home folder.")),
+            Card("Command history", null, SettingRow("Keep history after restart", "Save this profile’s commands and output on this computer.", _retainHistory))
         } };
 
         var menu = new MenuFlyout();

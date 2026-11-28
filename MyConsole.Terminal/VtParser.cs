@@ -18,7 +18,7 @@ public interface ITerminalHandler
 /// (vt100.net/emu/dec_ansi_parser). State is kept between <see cref="Feed"/> calls, so sequences and UTF-8
 /// characters may be split across reads.
 /// </summary>
-public sealed class VtParser(ITerminalHandler handler)
+public sealed partial class VtParser(ITerminalHandler handler)
 {
     private enum State { Ground, Escape, EscapeIntermediate, CsiEntry, CsiParam, CsiIntermediate, CsiIgnore, Osc, StringIgnore }
 

@@ -20,7 +20,8 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var host = new SessionHost();
+            var broker = BrokerClient.ForCurrentExecutable(MyConsole.Profiles.ProfileStore.DefaultPath, typeof(Program).Assembly.Location);
+            var host = new SessionHost(broker);
             var windows = new List<MainWindow>();
             MainWindow MakeWindow()
             {
@@ -39,7 +40,7 @@ public partial class App : Application
 
             void ScheduleIdleCheck() => Dispatcher.UIThread.Post(() =>
             {
-                if (desktop.MainWindow is null && host.Count == 0) desktop.Shutdown();
+                if (desktop.MainWindow is null && windows.Count == 0) desktop.Shutdown();
             });
 
             void ShowWindow(bool newWindow)

@@ -151,8 +151,12 @@ public static class ShellIntegration
             $ok = $?
             $code = if ($ok) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
             $e = [char]27; $b = [char]7
-            $dir = (Get-Location).Path -replace ' ', '%20'
-            [Console]::Write("$e]133;D;$code$b$e]7;file://$([Environment]::MachineName)$dir$b$e]133;A$b")
+            $location = Get-Location
+            $directoryMark = if ($location.Provider.Name -eq 'FileSystem') {
+                $uri = [Uri]::new($location.ProviderPath).AbsoluteUri
+                "$e]7;$uri$b"
+            }
+            [Console]::Write("$e]133;D;$code$b$directoryMark$e]133;A$b")
             if ($global:__mc_orig_prompt) { & $global:__mc_orig_prompt } else { "PS $((Get-Location).Path)> " }
         }
         if (Get-Module -ListAvailable PSReadLine) {

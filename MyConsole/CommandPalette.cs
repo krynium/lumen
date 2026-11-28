@@ -13,7 +13,7 @@ using Avalonia.VisualTree;
 namespace MyConsole;
 
 /// <summary>One entry in the command palette: a title, a right-aligned hint (shortcut or category) and what it does.</summary>
-public sealed record PaletteItem(string Title, string Hint, Action Run, bool Enabled = true);
+public sealed record PaletteItem(string Title, string Hint, Action Run, bool Enabled = true, string? SearchText = null);
 
 /// <summary>A floating search box over a list of actions. Also doubles as a one-line prompt (<see cref="Ask"/>).</summary>
 public sealed class CommandPalette : Grid
@@ -92,6 +92,15 @@ public sealed class CommandPalette : Grid
         _hint.Text = "Enter to confirm   ·   Esc to cancel";
         _list.IsVisible = false;
         Show();
+    }
+
+    internal void Append(IReadOnlyList<PaletteItem> initial, IEnumerable<PaletteItem> extra)
+    {
+        if (!IsVisible || !ReferenceEquals(_items, initial) || _onAnswer is not null) return;
+        var selected = _list.SelectedItem;
+        _items = initial.Concat(extra).ToList();
+        Refresh();
+        if (selected is not null && _list.Items.Contains(selected)) _list.SelectedItem = selected;
     }
 
     private void Show()

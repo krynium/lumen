@@ -55,7 +55,7 @@ public sealed partial class TerminalControl
     {
         var session = _session;
         if (session is null) return;
-        lock (session.Emulator.SyncRoot) session.Emulator.EraseDisplay(3);
+        session.ClearScrollback();
         _viewOffset = 0;
         _selStart = _selEnd = null;
         ClearFind();
@@ -97,7 +97,7 @@ public sealed partial class TerminalControl
     }
 
     /// <summary>The most recent finished command's text, output and exit status, or null if shell integration has not reported one.</summary>
-    public (string? Command, string Output, int Exit)? LastCommand()
+    public (string? Command, string Output, int? Exit)? LastCommand()
     {
         var emu = _session?.Emulator;
         if (emu is null) return null;
@@ -133,7 +133,7 @@ public sealed partial class TerminalControl
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null || LastCommand() is not { } cmd) return false;
         var fence = new string('`', Math.Max(3, Math.Max(LongestBacktickRun(cmd.Output), LongestBacktickRun(cmd.Command ?? "")) + 1));
-        var status = cmd.Exit == 0 ? "" : $"\n(exit status {cmd.Exit})";
+        var status = cmd.Exit is null ? "\n(exit status unknown)" : cmd.Exit == 0 ? "" : $"\n(exit status {cmd.Exit})";
         var commandLine = cmd.Command is null ? "" : $"$ {cmd.Command}\n";
         await clipboard.SetTextAsync($"{fence}console\n{commandLine}{cmd.Output}{status}\n{fence}\n");
         return true;

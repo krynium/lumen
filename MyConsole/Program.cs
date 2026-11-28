@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using MyConsole.Profiles;
 using System;
@@ -12,6 +12,11 @@ class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args is ["--session-host"])
+        {
+            MyConsole.Sessions.BrokerServer.Run(ProfileStore.DefaultPath);
+            return;
+        }
         using var instance = InstanceActivation.Acquire(ProfileStore.DefaultPath);
         if (instance is null) return;
         Instance = instance;

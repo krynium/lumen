@@ -14,6 +14,103 @@ using MyConsole.Profiles;
 public class SessionTests
 {
     [Fact]
+    public async Task Named_workspace_runs_exact_task_arguments_and_restarts_only_that_pane()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        await ui.Dispatch(() =>
+        {
+            using var host = new SessionHost();
+            using var dir = new TemporaryConfig();
+            var path = Path.Combine(dir.Path, "profiles.json");
+            var profile = Shell;
+            File.WriteAllText(path, ProfileFile.Serialize(new ProfileSet([profile], profile.Name)));
+            var script = Path.Combine(dir.Path, OperatingSystem.IsWindows() ? "task with space.ps1" : "task with space.sh");
+            File.WriteAllText(script, OperatingSystem.IsWindows()
+                ? "[Console]::WriteLine($args[0]); [IO.File]::AppendAllText((Join-Path $pwd runs), 'x'); exit 7"
+                : "echo \"$1\"; printf x >> runs; exit 7");
+            var task = OperatingSystem.IsWindows()
+                ? new PaneTask("Tests", "powershell.exe", ["-NoProfile", "-File", script, "two words"], dir.Path)
+                : new PaneTask("Tests", "/bin/sh", [script, "two words"], dir.Path);
+            var layout = new SplitPane(true, .5, new ShellPane(profile.Name), new ShellPane(profile.Name, Active: true, Task: task));
+            Library.Save(Library.WorkspacesPath(path), new List<Workspace> { new("Project", [new(profile.Name, Layout: layout)]) });
+            var window = new MainWindow(host, false, path);
+            try
+            {
+                window.Show();
+                void Open()
+                {
+                    MainWindow.Commands.Palette.Run(window);
+                    var palette = window.GetVisualDescendants().OfType<CommandPalette>().Single();
+                    var item = palette.GetVisualDescendants().OfType<ListBox>().Single().Items.OfType<PaletteItem>().Single(i => i.Title == "Workspace: Project");
+                    item.Run();
+                    palette.Close();
+                }
+                Open();
+                var group = window.GetVisualDescendants().OfType<PaneContainer>().Single(p => p.HasSplits);
+                var neighbor = group.Terminals[0].SessionId;
+                void WaitForExit()
+                {
+                    var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                    while (group.Active.TaskExitCode is null && elapsed.Elapsed.TotalSeconds < 10)
+                    {
+                        using var tick = new CancellationTokenSource(20);
+                        Dispatcher.UIThread.MainLoop(tick.Token);
+                    }
+                    Assert.Equal(7, group.Active.TaskExitCode);
+                    Assert.Contains("two words", group.Active.TailText(10));
+                }
+                WaitForExit();
+                var original = group.Active.SessionId;
+                Open();
+                Assert.Equal(2, window.GetVisualDescendants().OfType<PaneContainer>().Count());
+                Assert.Equal("x", File.ReadAllText(Path.Combine(dir.Path, "runs")));
+                group.RestartTask();
+                WaitForExit();
+                Assert.NotEqual(original, group.Active.SessionId);
+                Assert.Equal(neighbor, group.Terminals[0].SessionId);
+                Assert.Equal("xx", File.ReadAllText(Path.Combine(dir.Path, "runs")));
+                var saved = Assert.IsType<ShellPane>(Assert.IsType<SplitPane>(group.Capture(false)).Second);
+                Assert.Equal(task.Args, saved.Task!.Args);
+                Assert.Equal(dir.Path, saved.Task.Cwd);
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Palette_finds_a_failed_command_from_another_pane_and_opens_its_output()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        await ui.Dispatch(() =>
+        {
+            using var host = new SessionHost();
+            using var dir = new TemporaryConfig();
+            var path = Path.Combine(dir.Path, "profiles.json");
+            File.WriteAllText(path, ProfileFile.Serialize(new ProfileSet([Shell], Shell.Name)));
+            var window = new MainWindow(host, false, path);
+            try
+            {
+                window.Show();
+                var emitter = host.Sessions.Single();
+                MainWindow.Commands.SplitDown.Run(window);
+                emitter.Emulator.Feed("\e]133;A\a\e]133;C;cmd64=YnVpbGQ=;\abroken widget\r\n\e]133;D;3\a"u8);
+                MainWindow.Commands.Palette.Run(window);
+                var palette = window.GetVisualDescendants().OfType<CommandPalette>().Single();
+                palette.GetVisualDescendants().OfType<TextBox>().Single().Text = "failed widget";
+                Dispatcher.UIThread.RunJobs();
+                var items = palette.GetVisualDescendants().OfType<ListBox>().Single().Items.OfType<PaletteItem>();
+                var hit = Assert.Single(items);
+                Assert.Equal("build", hit.Title);
+                hit.Run();
+                var detail = Assert.Single(window.OwnedWindows);
+                Assert.Contains("broken widget", detail.GetVisualDescendants().OfType<TextBox>().Single().Text);
+                detail.Close();
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Find_bar_updates_a_wrapped_query_while_the_shell_keeps_writing()
     {
         using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));

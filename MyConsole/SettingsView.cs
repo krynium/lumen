@@ -40,6 +40,7 @@ public sealed partial class SettingsView : UserControl
     private readonly TextBox _name = new() { MinHeight = 30 };
     private readonly TextBox _command = new() { MinHeight = 30 };
     private readonly TextBox _args = new() { AcceptsReturn = true, MinHeight = 34, MaxHeight = 90, PlaceholderText = "one argument per line" };
+    private readonly ToggleSwitch _retainHistory = Switch(false);
     private readonly TextBox _cwd = new() { MinHeight = 30, PlaceholderText = "home folder" };
     private readonly ColorField _accent = new(Color.Parse(Profile.DefaultAccent));
     private readonly AutoCompleteBox _font = new() { MinHeight = 30, PlaceholderText = OperatingSystem.IsWindows() ? "System default (Cascadia Mono)" : "Default terminal font", FilterMode = AutoCompleteFilterMode.Contains, MinimumPrefixLength = 0 };
@@ -316,6 +317,7 @@ public sealed partial class SettingsView : UserControl
             _name.Text = p.Name;
             _command.Text = p.Command;
             _args.Text = string.Join("\n", p.Args);
+            _retainHistory.IsChecked = p.RetainCommandHistory;
             _cwd.Text = p.Cwd ?? "";
             _accent.SetValue(p.Accent);
             _font.Text = p.FontFamily ?? "";
@@ -381,6 +383,7 @@ public sealed partial class SettingsView : UserControl
         {
             Args = (_args.Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         });
+        _retainHistory.IsCheckedChanged += (_, _) => Edit(p => p with { RetainCommandHistory = _retainHistory.IsChecked == true });
         _cwd.TextChanged += (_, _) => Edit(p => p with { Cwd = string.IsNullOrWhiteSpace(_cwd.Text) ? null : _cwd.Text.Trim() });
         _accent.ValueChanged += v => Edit(p => p with { Accent = v ?? Profile.DefaultAccent }, refreshRow: true);
         _font.PropertyChanged += (_, e) =>

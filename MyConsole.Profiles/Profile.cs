@@ -24,6 +24,7 @@ public sealed record Profile(
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>>? EffectSettings = null)
 {
     public IReadOnlyList<EffectLayer>? EffectStack { get; init; }
+    public bool RetainCommandHistory { get; init; }
     public Guid Id { get; init; } = Guid.NewGuid();
 
     // Files written before profile IDs use the same identity in every window, including after a restart.

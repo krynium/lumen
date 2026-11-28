@@ -51,6 +51,7 @@ public static partial class ProfileFile
         public string? Effect { get; set; }
         public double? EffectStrength { get; set; }
         public JsonElement? EffectSettings { get; set; }
+        public bool? RetainCommandHistory { get; set; }
         public JsonElement? EffectStack { get; set; }
         public MediaDto? Image { get; set; }
         public MediaDto? Video { get; set; }
@@ -114,7 +115,7 @@ public static partial class ProfileFile
                 string.IsNullOrWhiteSpace(d.Effect) ? null : d.Effect.Trim(),
                 d.EffectStrength is { } g ? Math.Clamp(g, 0, 1) : null,
                 d.BoldIntenseText ?? true,
-                ReadEffectSettings(d.EffectSettings, label, messages)) { Id = id, EffectStack = ReadLayers(d.EffectStack, label, messages) });
+                ReadEffectSettings(d.EffectSettings, label, messages)) { Id = id, RetainCommandHistory = d.RetainCommandHistory == true, EffectStack = ReadLayers(d.EffectStack, label, messages) });
         }
 
         if (profiles.Count == 0)
@@ -240,6 +241,7 @@ public static partial class ProfileFile
             Video = ToDto(p.Video),
             Theme = p.Theme,
             Effect = p.Effect,
+            RetainCommandHistory = p.RetainCommandHistory ? true : null,
             EffectStack = p.EffectStack is null ? null : JsonSerializer.SerializeToElement(p.EffectStack, Options),
             EffectStrength = p.EffectStrength,
             EffectSettings = p.EffectSettings is null ? null : JsonSerializer.SerializeToElement(p.EffectSettings),

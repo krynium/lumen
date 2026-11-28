@@ -17,11 +17,25 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--restart", var application]) { RestartCheck.Run(application); return; }
+        if (args is ["--restart-worker"]) { RestartCheck.Worker(); return; }
+        if (args is ["--session-host"]) { BrokerServer.Run(ProfileStore.DefaultPath); return; }
+        if (args is ["--restart-window"])
+        {
+            RestartCheck.StartWindow();
+            return;
+        }
         if (args is ["--accessibility"]) { AccessibilityChecks.Run(); return; }
         if (args is ["--uia-client", var handle, var phase]) { AccessibilityChecks.Read(nint.Parse(handle), phase); return; }
+        if (args is ["--noise"]) { LatencyBenchmark.Noise(); return; }
         if (args is ["--echo"]) { LatencyBenchmark.Echo(); return; }
-        if (args is [var mode, var report] && mode is "--latency" or "--window-latency")
-        { LatencyBenchmark.Run(report, mode == "--window-latency"); return; }
+        if (args is [var mode, var report, ..] && mode is "--latency" or "--window-latency")
+        {
+            var effects = args switch { [_, _] => null, [_, _, "--effects", var ids] => ids,
+                _ => throw new ArgumentException("Use --effects followed by comma-separated effect IDs.") };
+            LatencyBenchmark.Run(report, mode == "--window-latency", effects);
+            return;
+        }
         var output = Directory.CreateDirectory(args[0]);
         AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().SetupWithoutStarting();
         using var sessions = new SessionHost();

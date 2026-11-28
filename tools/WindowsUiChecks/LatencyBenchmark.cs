@@ -13,6 +13,7 @@ using Avalonia.Input;
 using Avalonia.Threading;
 using MyConsole;
 using MyConsole.Profiles;
+using MyConsole.Rendering;
 using MyConsole.Sessions;
 
 internal static class LatencyBenchmark
@@ -40,27 +41,39 @@ internal static class LatencyBenchmark
         }
     }
 
-    public static void Run(string report, bool windowCapture)
+    public static void Noise()
+    {
+        var batch = string.Concat(Enumerable.Repeat("compiling background module\r\n", 16));
+        while (true) { Console.Write(batch); Thread.Sleep(16); }
+    }
+
+    public static void Run(string report, bool windowCapture, string? effectFilter = null)
     {
         AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().SetupWithoutStarting();
         using var done = new CancellationTokenSource();
-        var measurement = Measure(report, windowCapture);
+        var measurement = Measure(report, windowCapture, effectFilter);
         _ = measurement.ContinueWith(_ => done.Cancel(), TaskScheduler.Default);
         Dispatcher.UIThread.MainLoop(done.Token);
         measurement.GetAwaiter().GetResult();
     }
 
-    private static async Task Measure(string report, bool windowCapture)
+    private static async Task Measure(string report, bool windowCapture, string? effectFilter)
     {
-        using var host = new SessionHost();
+        var config = Directory.CreateTempSubdirectory("lumen-latency-");
+        Environment.SetEnvironmentVariable("LUMEN_CONFIG_DIR", config.FullName);
+        using var host = new SessionHost(BrokerClient.ForCurrentExecutable(ProfileStore.DefaultPath, typeof(Program).Assembly.Location));
         var profile = new Profile("Echo", Environment.ProcessPath!, ["--echo"]);
         var terminal = new TerminalControl(profile, host);
-        var window = new Window { Content = terminal, Width = 640, Height = 360, Topmost = !windowCapture, ShowActivated = !windowCapture, ShowInTaskbar = false };
+        var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,0"), Children = { terminal } };
+        var window = new Window { Content = columns, Width = 640, Height = 360, Topmost = !windowCapture, ShowActivated = !windowCapture, ShowInTaskbar = false };
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Position = new PixelPoint(60, 70);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(report))!);
         using var results = new StreamWriter(report) { AutoFlush = true };
         results.WriteLine("effect,workload,sample,ms");
+        using var summary = new StreamWriter(Path.ChangeExtension(report, "summary.csv")) { AutoFlush = true };
+        summary.WriteLine("effect,workload,samples,p50_ms,p99_ms,capture");
+        TerminalControl? neighbor = null;
 
         try
         {
@@ -83,10 +96,12 @@ internal static class LatencyBenchmark
                     if (ownsPixel || windowCapture)
                     {
                         color = windowCapture ? probe.ReadWindow(hwnd, point.X, point.Y) : probe.Read(point.X, point.Y);
-                        var red = color & 255;
-                        var g = color >> 8 & 255;
-                        var blue = color >> 16 & 255;
-                        if (green ? g > 210 && red < 45 && blue < 45 : red > 210 && blue > 210 && g < 45) return Stopwatch.GetTimestamp();
+                        var red = (int)(color & 255);
+                        var g = (int)(color >> 8 & 255);
+                        var blue = (int)(color >> 16 & 255);
+                        // Neon brightens the marker's other channels while preserving its hue.
+                        var separation = green ? g - Math.Max(red, blue) : Math.Min(red, blue) - g;
+                        if (separation > 60) return Stopwatch.GetTimestamp();
                     }
                     Thread.Sleep(1);
                 }
@@ -94,14 +109,43 @@ internal static class LatencyBenchmark
             });
 
             await WaitForPixel(true, Marker());
-            foreach (var effect in new[] { "none", "rain", "grass" })
+            var scenarios = RenderEffects.All.Select(e => (e.Id, Profile: profile with { Effect = e.Id }))
+                .OrderBy(s => s.Id, StringComparer.Ordinal)
+                .Prepend(("none", profile)).Append(("glasswater-cove+rain", profile with
+                { EffectStack = [new EffectLayer("glasswater-cove"), new EffectLayer("rain")] }));
+            if (RenderEffects.Find("glasswater-cove") is null || RenderEffects.Find("rain") is null)
+                throw new InvalidOperationException("The stacked benchmark needs the bundled cove and rain plugins.");
+            if (effectFilter is not null)
             {
-                terminal.ApplyProfile(profile with { Effect = effect });
+                var requested = effectFilter.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var unknown = requested.Except(scenarios.Select(s => s.Item1), StringComparer.OrdinalIgnoreCase).ToArray();
+                if (requested.Count == 0 || unknown.Length > 0) throw new ArgumentException("Unknown or empty effect selection: " + string.Join(", ", unknown));
+                scenarios = scenarios.Where(s => requested.Contains(s.Item1));
+            }
+            foreach (var (effect, settings) in scenarios)
+            {
+                terminal.ApplyProfile(settings);
                 await Task.Delay(300);
-                foreach (var scroll in new[] { false, true })
+                await WaitForPixel(true, Marker());
+                foreach (var workload in new[] { "type", "scroll-32-lines", "split-noisy-neighbor" })
                 {
+                    TerminalSession? noise = null;
+                    long noiseStartLine = 0;
+                    var scroll = workload == "scroll-32-lines";
+                    if (workload == "split-noisy-neighbor")
+                    {
+                        columns.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+                        neighbor = new TerminalControl(profile with { Name = "Build output", Args = ["--noise"] }, host);
+                        Grid.SetColumn(neighbor, 1);
+                        columns.Children.Add(neighbor);
+                        neighbor.StartSession();
+                        var ready = Stopwatch.StartNew();
+                        while (!neighbor.TailText(12).Contains("compiling") && ready.Elapsed.TotalSeconds < 8) await Task.Delay(50);
+                        if (!neighbor.TailText(12).Contains("compiling")) throw new IOException("No output from split-pane workload.");
+                        noise = host.Sessions.Single(s => s.Id == neighbor.SessionId);
+                        lock (noise.Emulator.SyncRoot) noiseStartLine = noise.Emulator.Buffer.PushedTotal;
+                    }
                     var values = new List<double>();
-                    var workload = scroll ? "scroll-32-lines" : "type";
                     for (int i = 0; i < 110; i++)
                     {
                         var green = (i & 1) == 1;
@@ -117,12 +161,31 @@ internal static class LatencyBenchmark
                         values.Add(ms);
                         results.WriteLine(FormattableString.Invariant($"{effect},{workload},{i - 9},{ms:F3}"));
                     }
+                    if (noise is not null)
+                        lock (noise.Emulator.SyncRoot)
+                            if (noise.Emulator.Buffer.PushedTotal <= noiseStartLine || noise.Completion.IsCompleted)
+                                throw new IOException("The split-pane workload stopped producing output.");
                     values.Sort();
-                    Console.WriteLine($"{effect} {workload} median {values[49]:F1} ms, p99 {values[98]:F1} ms");
+                    var median = (values[49] + values[50]) / 2;
+                    var p99 = values[98];
+                    summary.WriteLine(FormattableString.Invariant($"{effect},{workload},{values.Count},{median:F3},{p99:F3},{(windowCapture ? "window" : "desktop")}"));
+                    Console.WriteLine($"{effect} {workload} median {median:F1} ms, p99 {p99:F1} ms");
+                    if (neighbor is not null)
+                    {
+                        neighbor.CloseSession();
+                        columns.Children.Remove(neighbor);
+                        neighbor = null;
+                        columns.ColumnDefinitions[1].Width = new GridLength(0);
+                        await Task.Delay(150);
+                    }
                 }
             }
         }
-        finally { window.Close(); }
+        finally
+        {
+            neighbor?.CloseSession(); terminal.CloseSession(); window.Close();
+            config.Delete(true);
+        }
     }
 
     private sealed class DesktopPixel : IDisposable

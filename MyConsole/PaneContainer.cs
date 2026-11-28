@@ -28,6 +28,7 @@ public sealed class PaneContainer : Border
     /// <summary>Raised when the active pane changes.</summary>
     public event Action<TerminalControl>? ActiveChanged;
     public event Action? Emptied;
+    internal event Action? LayoutChanged;
 
     public PaneContainer(Profile profile) : this(new SessionHost(), new ShellPane(profile.Name), _ => profile, false) { }
 
@@ -48,7 +49,7 @@ public sealed class PaneContainer : Border
                 return grid;
             }
             var leaf = node as ShellPane ?? new ShellPane("");
-            var pane = new TerminalControl(resolve(leaf), host, reconnect ? leaf.SessionId : null) { KeepRunning = leaf.KeepRunning };
+            var pane = new TerminalControl(resolve(leaf), host, reconnect ? leaf.SessionId : null, leaf.Task) { KeepRunning = leaf.KeepRunning };
             Hook(pane);
             if (leaf.Active) _active = pane;
             return pane;
@@ -74,7 +75,7 @@ public sealed class PaneContainer : Border
         {
             if (node is TerminalControl pane) return new ShellPane(pane.Profile.Name,
                 pane.WorkingDirectory ?? pane.Profile.Cwd, includeSessionIds ? pane.SessionId : null,
-                pane.KeepRunning, pane == _active, pane.Profile.Id);
+                pane.KeepRunning, pane == _active, pane.Profile.Id, pane.WorkspaceTask);
 
             var grid = (Grid)node;
             var zoom = _zoomUndo.FirstOrDefault(z => z.Grid == grid);
@@ -106,7 +107,7 @@ public sealed class PaneContainer : Border
     private void Hook(TerminalControl t)
     {
         _owned.Add(t);
-        t.ShellExited += () => ClosePane(t);
+        t.ShellExited += () => { if (!t.KeepsExitTranscript) ClosePane(t); };
         t.GotFocus += (_, _) => SetActive(t);
         t.PointerPressed += (_, _) => SetActive(t);
     }
@@ -126,11 +127,11 @@ public sealed class PaneContainer : Border
     }
 
     /// <summary>Splits the active pane. <paramref name="sideBySide"/> puts the new pane to its right, otherwise below it.</summary>
-    public TerminalControl Split(bool sideBySide, Profile profile)
+    public TerminalControl Split(bool sideBySide, Profile profile, PaneTask? task = null)
     {
         Unzoom();
         var existing = _active;
-        var fresh = new TerminalControl(profile, _host);
+        var fresh = new TerminalControl(profile, _host, task: task);
         Hook(fresh);
 
         var grid = MakeGrid(sideBySide, 0.5);
@@ -145,6 +146,24 @@ public sealed class PaneContainer : Border
         ActiveChanged?.Invoke(fresh);
         Avalonia.Threading.Dispatcher.UIThread.Post(() => fresh.Focus(), Avalonia.Threading.DispatcherPriority.Input);
         return fresh;
+    }
+
+    internal void RestartTask(PaneTask? update = null)
+    {
+        var old = _active;
+        if ((update ?? old.WorkspaceTask) is not { } task) return;
+        Unzoom();
+        var fresh = new TerminalControl(old.Profile, _host, task: task) { KeepRunning = old.KeepRunning };
+        old.CloseSession();
+        _owned.Remove(old);
+        Hook(fresh);
+        Replace(old, fresh);
+        _active = fresh;
+        PaneCreated?.Invoke(fresh);
+        fresh.StartSession();
+        UpdateDimming();
+        ActiveChanged?.Invoke(fresh);
+        fresh.Focus();
     }
 
     private static Grid MakeGrid(bool sideBySide, double share)
@@ -235,6 +254,7 @@ public sealed class PaneContainer : Border
         parent.Children.Clear();
         Replace(parent, sibling);
 
+        LayoutChanged?.Invoke();
         if (_active == pane)
         {
             _active = Collect(sibling).First();

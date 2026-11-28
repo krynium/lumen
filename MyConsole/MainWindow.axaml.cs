@@ -45,6 +45,7 @@ public partial class MainWindow : Window
         public required Border Header { get; init; }
         public required TextBlock Label { get; init; }
         public required Button Close { get; init; }
+        public string? WorkspaceName { get; set; }
         public string Title { get; set; } = "";
     }
 
@@ -79,6 +80,7 @@ public partial class MainWindow : Window
                 Avalonia.Controls.Chrome.TitleBarDecorations.All & ~Avalonia.Controls.Chrome.TitleBarDecorations.Title);
 
         _store = new ProfileStore(profilesPath ?? ProfileStore.DefaultPath, () => ShellDetector.Detect(ShellEnvironment.Current()));
+        _sessions.ApplyHistorySettings(Profiles);
         _settings = AppSettings.Load(_store.FilePath);
         _activityTimer.Tick += (_, _) => ActivityTick();
         _activityTimer.Start();
@@ -102,7 +104,7 @@ public partial class MainWindow : Window
         NewTabButton.SetValue(ToolTip.TipProperty, $"{Commands.NewTab.Title} ({Commands.NewTab.Shortcut(OperatingSystem.IsMacOS())})");
 
         RestoreWindowState();
-        Closing += (_, _) => { SaveWindowState(); SaveSession(); };
+        Closing += (_, _) => { _closing = true; SaveWindowState(); SaveSession(); };
         SetUpFindBar();
 
         TabListButton.Click += (_, _) =>
@@ -184,9 +186,11 @@ public partial class MainWindow : Window
         var tab = AddTab(profile.Name, accent, panes, profile, panes, null);
         panes.Emptied += () => CloseTab(tab);
         panes.PaneCreated += terminal => AttachPane(tab, panes, terminal);
+        panes.LayoutChanged += QueueSessionSave;
         panes.ActiveChanged += terminal =>
         {
             tab.Profile = terminal.Profile;
+            QueueSessionSave();
             if (tab == _active && FindBar.IsVisible) RunFind(true, true);
             tab.Title = string.IsNullOrWhiteSpace(terminal.LastTitle) ? terminal.Profile.Name : terminal.LastTitle;
             tab.Label.Text = tab.Title;
@@ -245,7 +249,7 @@ public partial class MainWindow : Window
         {
             terminal.Activity.EndBurst();
             if (duration.TotalSeconds >= _settings.NotifyAfterSeconds)
-                RaiseAttention(tab, terminal, exit == 0 ? "command finished" : $"command failed (exit {exit})", alert: !IsActive);
+                RaiseAttention(tab, terminal, exit is null ? "command finished (status unknown)" : exit == 0 ? "command finished" : $"command failed (exit {exit})", alert: !IsActive);
         };
         terminal.SetShown(tab == _active);
     }
@@ -331,6 +335,7 @@ public partial class MainWindow : Window
     {
         if (_active != tab) CloseFind();
         _active = tab;
+        QueueSessionSave();
         RevealActiveTab();
         foreach (var t in _tabs)
         {
@@ -574,6 +579,7 @@ public partial class MainWindow : Window
         if (tab.Profile is not null)
             _closedTabs.Push((tab.Profile, tab.Panes is { Child: not null } panes ? panes.Capture(false) : null));
         _tabs.RemoveAt(index);
+        QueueSessionSave();
         Tabs.Children.Remove(tab.Header);
         tab.Panes?.CloseAll();
         TerminalHost.Children.Remove(tab.Content);
@@ -857,6 +863,7 @@ public partial class MainWindow : Window
     /// <summary>Terminal-aware actions for the Commands menu; the palette lists these too.</summary>
     private List<(string Title, Action Run)> CommandActions() =>
     [
+        ("Search Command History…", () => _ = OpenWithHistory([], "Search commands, output, folders, or failed…")),
         ("Previous Prompt", () => ActiveTerminal?.JumpToPrompt(false)),
         ("Next Prompt", () => ActiveTerminal?.JumpToPrompt(true)),
         ("Select Last Command Output", () => ActiveTerminal?.SelectLastOutput()),
@@ -866,12 +873,20 @@ public partial class MainWindow : Window
         ("Zoom Pane (toggle)", () => _active?.Panes?.ToggleZoom()),
         ("Toggle Broadcast Input to All Panes", ToggleBroadcast),
         ("Detach Session", () => { if (_active?.Panes is { } panes && panes.Active.SessionId.HasValue) panes.ClosePane(panes.Active, detach: true); }),
+        ("Close Window and Keep Sessions", () =>
+        {
+            foreach (var tab in _tabs) if (tab.Panes is { } panes) foreach (var pane in panes.Terminals) pane.KeepRunning = true;
+            Close();
+        }),
         ("Toggle Keep Session Running After Window Closes", () =>
         {
             if (ActiveTerminal is not { SessionId: not null } pane) return;
             pane.KeepRunning = !pane.KeepRunning;
             ShowNotice(pane.KeepRunning ? "This session will keep running when the window closes." : "Closing the window will end this session.", false);
         }),
+        ("Add Task Pane…", () => EditTask(false)),
+        ("Edit and Restart Pane Task…", () => EditTask(true)),
+        ("Restart Pane Task", () => _active?.Panes?.RestartTask()),
         ("Save Workspace…", () => _palette.Ask("Name this workspace", SaveWorkspace)),
         ("Save Snippet from Clipboard…", () => _palette.Ask("Name this snippet (saves what is on the clipboard)", name => _ = SaveSnippetAsync(name))),
         ("Open Snippets File", () => RunOpen("-t", SnippetsFile)),
@@ -908,27 +923,42 @@ public partial class MainWindow : Window
     private List<WorkspaceTab> CaptureTabs(bool includeSessionIds) =>
         _tabs.Where(t => t.Panes?.Terminals.Count > 0)
             .Select(t => new WorkspaceTab(t.Terminal!.Profile.Name, t.Terminal.WorkingDirectory ?? t.Terminal.Profile.Cwd,
-                Layout: t.Panes!.Capture(includeSessionIds), Selected: t == _active, ProfileId: t.Terminal.Profile.Id)).ToList();
+                Layout: t.Panes!.Capture(includeSessionIds), Selected: t == _active, ProfileId: t.Terminal.Profile.Id, WorkspaceName: includeSessionIds ? t.WorkspaceName : null)).ToList();
 
     private void SaveWorkspace(string name)
     {
         var tabs = CaptureTabs(includeSessionIds: false);
         if (tabs.Count == 0) return;
         Library.Upsert(WorkspacesFile, new Workspace(name, tabs), w => w.Name);
-        ShowNotice($"Saved workspace “{name}” ({tabs.Count} tabs). Add \"Command\" entries in workspaces.json to auto-start tools.", error: false);
+        foreach (var tab in _tabs.Where(t => t.Panes is not null)) tab.WorkspaceName = name;
+        QueueSessionSave();
+        ShowNotice($"Saved workspace “{name}” ({tabs.Count} tabs).", error: false);
     }
 
     private void OpenWorkspace(Workspace ws, bool reconnect = false)
     {
+        if (!reconnect)
+        {
+            var windows = (Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Windows.OfType<MainWindow>() ?? [this];
+            foreach (var window in windows)
+            {
+                var matches = window._tabs.Where(t => string.Equals(t.WorkspaceName, ws.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches.Length == 0) continue;
+                window.Activate(matches.FirstOrDefault(t => t == window._active) ?? matches[0]);
+                window.Activate();
+                return;
+            }
+        }
         TabItem? selected = null;
         foreach (var wt in ws.Tabs)
         {
             if (wt is null) continue;
             var profile = ResolveShell(new ShellPane(wt.Profile, wt.Cwd, ProfileId: wt.ProfileId));
             var tab = NewTab(profile, wt.Layout, reconnect);
+            tab.WorkspaceName = reconnect ? wt.WorkspaceName : ws.Name;
             if (wt.Selected) selected = tab;
             var target = tab.Terminal!;
-            if (!reconnect && !string.IsNullOrWhiteSpace(wt.Command))
+            if (!reconnect && target.WorkspaceTask is null && !string.IsNullOrWhiteSpace(wt.Command))
             {
                 var command = wt.Command;
                 // send once the shell shows its first prompt; shells without integration get it after 2.5 s
@@ -987,7 +1017,7 @@ public partial class MainWindow : Window
             var ws = w;
             items.Add(new PaletteItem($"Workspace: {w.Name}", $"{w.Tabs.Count} tabs", () => OpenWorkspace(ws)));
         }
-        _palette.Open(items);
+        _ = OpenWithHistory(items);
     }
 
     private async Task<bool> ConfirmPasteAsync(string text)
@@ -1130,6 +1160,7 @@ public partial class MainWindow : Window
 
     private void OnProfilesChanged()
     {
+        _sessions.ApplyHistorySettings(Profiles);
         RebuildProfilesMenu();
         if (ProfileLauncher.IsVisible) RefreshLauncher();
         _settingsView?.Reload();
@@ -1184,9 +1215,23 @@ public partial class MainWindow : Window
     private string SessionFile => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(_store.FilePath) ?? ".", "session.json");
 
     /// <summary>Remembers which tabs were open (profile and folder) so the next start can bring them back.</summary>
+    private bool _closing, _saveQueued;
+    private void QueueSessionSave()
+    {
+        if (_closing || _saveQueued) return;
+        _saveQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _saveQueued = false;
+            if (!_closing && _settings.RestoreSession) SaveSession();
+        }, DispatcherPriority.Background);
+    }
+
     private void SaveSession()
     {
-        var tabs = CaptureTabs(includeSessionIds: true);
+        var windows = (Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Windows.OfType<MainWindow>()
+            .Where(w => w != this && w.SessionFile == SessionFile && !w._closing).ToArray() ?? [];
+        var tabs = windows.SelectMany(w => w.CaptureTabs(true)).Concat(CaptureTabs(true)).ToList();
         Library.Save(SessionFile, tabs);
     }
 

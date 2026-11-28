@@ -9,7 +9,7 @@ namespace MyConsole.Terminal;
 /// <summary>How the text cursor is drawn.</summary>
 public enum CursorShape { Block, Underline, Bar }
 
-public sealed class TerminalEmulator : ITerminalHandler
+public sealed partial class TerminalEmulator : ITerminalHandler
 {
     private const string DecGraphics = "◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·"; // maps 0x60..0x7E
 
@@ -89,7 +89,7 @@ public sealed class TerminalEmulator : ITerminalHandler
     public event Action<PromptMark>? CommandFinished;
 
     // Keep only the latest export. A new prompt or a full-screen program can overwrite the grid.
-    public (string? Command, string Output, int Exit)? LastCompletedCommand { get; private set; }
+    public (string? Command, string Output, int? Exit)? LastCompletedCommand { get; private set; }
 
     public CursorShape CursorShape { get; private set; } = CursorShape.Block;
     public bool CursorBlink { get; private set; } = true;
@@ -325,6 +325,7 @@ public sealed class TerminalEmulator : ITerminalHandler
                     try { _marks[^1].Command = Encoding.UTF8.GetString(Convert.FromBase64String(rest[prefix.Length..^1])); }
                     catch (FormatException) { }
                 }
+                _marks[^1].WorkingDirectory = Cwd;
                 _marks[^1].OutputStartLine = line;
                 _marks[^1].StartedAt = DateTime.UtcNow;
                 break;
@@ -335,13 +336,13 @@ public sealed class TerminalEmulator : ITerminalHandler
                 mark.EndLine = Buffer.CursorCol == 0 ? line : line + 1;
                 mark.FinishedAt = DateTime.UtcNow;
                 var codeText = rest.Length > 2 ? rest[2..] : "";
-                mark.ExitCode = int.TryParse(codeText.Split(';')[0], out var code) ? code : 0;
+                mark.ExitCode = int.TryParse(codeText.Split(';')[0], out var code) ? code : null;
                 var start = Buffer.HistoryLine(mark.OutputStartLine!.Value);
                 var last = Buffer.HistoryLine(mark.EndLine.Value - 1);
                 LastCompletedCommand = mark.OutputStartLine == mark.EndLine
-                    ? (mark.Command, "", mark.ExitCode.Value)
+                    ? (mark.Command, "", mark.ExitCode)
                     : start >= 0 && last >= start
-                        ? (mark.Command, Buffer.ReadText(start, last), mark.ExitCode.Value)
+                        ? (mark.Command, Buffer.ReadText(start, last), mark.ExitCode)
                         : null;
                 CommandFinished?.Invoke(mark);
                 break;

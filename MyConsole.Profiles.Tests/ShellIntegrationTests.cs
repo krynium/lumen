@@ -109,7 +109,8 @@ public class ShellIntegrationTests : IDisposable
         if (pwsh is null) return;
         var (output, emulator) = RunShell(pwsh, ["-NoLogo", "-NoProfile"],
             "Write-Output marker_ok\rWrite-Output $HOME\rWrite-Output 'x' > result.txt\rWrite-Output 'first\rsecond'\rexit\r");
-        Assert.Contains(emulator.Marks, m => m.Command == "Write-Output marker_ok" && m.ExitCode == 0);
+        var recorded = Assert.Single(emulator.Marks, m => m.Command == "Write-Output marker_ok" && m.ExitCode == 0);
+        Assert.Equal(Path.GetFullPath(_home), Path.GetFullPath(Assert.IsType<string>(recorded.WorkingDirectory)));
         Assert.Contains(emulator.Marks, m => m.Command == "Write-Output $HOME");
         Assert.Contains(emulator.Marks, m => m.Command == "Write-Output 'x' > result.txt");
         Assert.Contains(emulator.Marks, m => m.Command == "Write-Output 'first\nsecond'");

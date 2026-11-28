@@ -13,7 +13,8 @@ public sealed class ProfileStore : IDisposable
     private string? _lastWritten;     // what we last wrote ourselves, so the watcher can ignore our own save
     private bool _disposed;
 
-    public static string DefaultPath => Path.Combine(
+    public static string DefaultPath => System.Environment.GetEnvironmentVariable("LUMEN_CONFIG_DIR") is { Length: > 0 } directory
+        ? Path.Combine(Path.GetFullPath(directory), "profiles.json") : Path.Combine(
         OperatingSystem.IsWindows()
             ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),

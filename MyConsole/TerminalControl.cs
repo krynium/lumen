@@ -44,6 +44,9 @@ public sealed partial class TerminalControl : Control
     private readonly Guid? _restoreId;
     private SessionAttachment? _session;
     internal Guid? SessionId => _session?.Session.Id;
+    internal PaneTask? WorkspaceTask { get; private set; }
+    internal bool KeepsExitTranscript => WorkspaceTask is not null || _session?.Session.RecoveredExit == true;
+    internal int? TaskExitCode => KeepsExitTranscript && _session?.Session.Completion is { IsCompletedSuccessfully: true } done ? done.Result : null;
     internal bool KeepRunning { get; set; }
     private Color[]? _ansi;                        // the profile's theme colors, or null for the built-in palette
     private double _cellW = 8, _cellH = 17;
@@ -79,7 +82,7 @@ public sealed partial class TerminalControl : Control
     public event Action<string>? TitleChanged;
 
     /// <summary>The most recent title the program set (empty if none).</summary>
-    public string LastTitle => _session?.Emulator.Title ?? "";
+    public string LastTitle => TaskExitCode is { } code ? $"{WorkspaceTask?.Name ?? Profile.Name} · exit {code}" : WorkspaceTask?.Name ?? _session?.Emulator.Title ?? "";
     public event Action? ShellExited;
     internal bool IsClosed { get; private set; }
     internal PaneActivity Activity { get; } = new();
@@ -95,7 +98,7 @@ public sealed partial class TerminalControl : Control
     public event Action<string, string>? NotificationRequested;
 
     /// <summary>Shell integration reported that a command ended: exit code and how long it ran.</summary>
-    public event Action<int, TimeSpan>? CommandFinished;
+    public event Action<int?, TimeSpan>? CommandFinished;
 
     private int _outputPending;
 
@@ -150,10 +153,11 @@ public sealed partial class TerminalControl : Control
 
     public TerminalControl(Profile profile) : this(profile, new SessionHost()) { }
 
-    internal TerminalControl(Profile profile, SessionHost host, Guid? restoreId = null)
+    internal TerminalControl(Profile profile, SessionHost host, Guid? restoreId = null, PaneTask? task = null)
     {
         _host = host;
         _restoreId = restoreId;
+        WorkspaceTask = task;
         Focusable = true;
         ClipToBounds = true;
         TextOptions.SetTextRenderingMode(this, OperatingSystem.IsWindows() ? TextRenderingMode.Antialias : TextRenderingMode.SubpixelAntialias);
@@ -391,10 +395,11 @@ public sealed partial class TerminalControl : Control
         try
         {
             attachment ??= _restoreId is { } id ? _host.TryAttach(id) : null;
-            if (attachment is null) _session = _host.Create(_profile, _cols, _rows, ObserveSession);
+            if (attachment is null) _session = _host.Create(_profile, _cols, _rows, ObserveSession, WorkspaceTask);
             else
             {
                 _session = attachment;
+                WorkspaceTask = attachment.Session.Task;
                 ObserveSession(attachment.Session);
                 if (_profile.Id != attachment.Session.Profile.Id)
                     ApplyProfile(attachment.Session.Profile);
@@ -408,7 +413,7 @@ public sealed partial class TerminalControl : Control
                 HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
                 Content = new SelectableTextBlock { Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap,
                     Foreground = BrushFor(Color.Parse("#F14C4C")), FontFamily = _font, FontSize = _fontSize,
-                    Text = $"Could not start \"{_profile.Name}\" ({_profile.Command}):\n{e.Message}\n\nCheck the profile in your profiles.json." }
+                    Text = $"Could not start {WorkspaceTask?.Name ?? _profile.Name} ({WorkspaceTask?.Executable ?? _profile.Command}).\n{e.Message}" }
             };
             LogicalChildren.Add(_startError);
             VisualChildren.Add(_startError);
@@ -444,11 +449,11 @@ public sealed partial class TerminalControl : Control
         session.Emulator.TitleChanged += OnTitleChanged;
     }
 
-    private void OnShellExit() => Dispatcher.UIThread.Post(() => { if (!IsClosed) ShellExited?.Invoke(); });
+    private void OnShellExit() => Dispatcher.UIThread.Post(() => { if (!IsClosed) { if (KeepsExitTranscript) TitleChanged?.Invoke(LastTitle); ShellExited?.Invoke(); } });
     private void OnNotification(string title, string body) =>
         Dispatcher.UIThread.Post(() => { if (!IsClosed) NotificationRequested?.Invoke(title, body); });
     private void OnCommandFinished(PromptMark mark) =>
-        Dispatcher.UIThread.Post(() => { if (!IsClosed) CommandFinished?.Invoke(mark.ExitCode ?? 0, mark.Duration ?? TimeSpan.Zero); });
+        Dispatcher.UIThread.Post(() => { if (!IsClosed) CommandFinished?.Invoke(mark.ExitCode, mark.Duration ?? TimeSpan.Zero); });
     private void OnClipboardWrite(string text) => Dispatcher.UIThread.Post(async () =>
     {
         if (!IsClosed && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
@@ -463,7 +468,7 @@ public sealed partial class TerminalControl : Control
     });
     private void OnTitleChanged() => Dispatcher.UIThread.Post(() =>
     {
-        if (_session is { } owner) TitleChanged?.Invoke(owner.Emulator.Title);
+        if (_session is not null) TitleChanged?.Invoke(LastTitle);
     });
 
     private DispatcherTimer? _syncRepaintTimer;
@@ -540,7 +545,7 @@ public sealed partial class TerminalControl : Control
         _cellW = width / _renderScale;
         _cellH = height / _renderScale;
         _textCache.Reset(_fontSize, _cellW);
-        if (_session is { } session) session.Emulator.CellPixels = (width, height);
+        if (_session is { } session) session.SetCellPixels(width, height);
     }
 
     private IReadOnlyList<IRenderEffect> _effects = [];

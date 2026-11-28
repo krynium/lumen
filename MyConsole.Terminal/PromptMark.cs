@@ -14,6 +14,8 @@ public sealed class PromptMark
     public DateTime? FinishedAt { get; set; }
     public string? Command { get; set; }
 
+    public string? WorkingDirectory { get; set; }
+
     public bool IsFinished => FinishedAt is not null;
     public TimeSpan? Duration => FinishedAt - StartedAt;
 }
