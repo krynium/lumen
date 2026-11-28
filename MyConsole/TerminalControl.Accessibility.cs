@@ -39,7 +39,11 @@ public sealed partial class TerminalControl
         for (int r = 0; r < rows.Length; r++)
         {
             foreach (var cell in rows[r].TextCells)
-                if ((cell.Attrs & CellAttrs.Continuation) == 0) text.Append(cell.Text);
+            {
+                if ((cell.Attrs & CellAttrs.Continuation) != 0) continue;
+                if (cell.Grapheme is null && cell.Char.IsBmp) text.Append((char)cell.Char.Value);
+                else text.Append(cell.Text);
+            }
             if (rows[r].WrapLength >= 0 && r + 1 < rows.Length) continue;
             var line = new AccessibleLine(first + start, first + r, text.ToString());
             lines.Add(line);
@@ -116,7 +120,7 @@ public sealed partial class TerminalControl
             foreach (var line in Document.Lines)
             {
                 if (!_lines.TryGetValue(line.First, out var child)) child = new LinePeer(pane, this, line);
-                child.Line = line;
+                child.Update(line);
                 retained.Add(line.First, child);
                 children.Add(child);
             }
@@ -128,7 +132,14 @@ public sealed partial class TerminalControl
     private sealed class LinePeer(TerminalControl pane, TerminalPeer parent, AccessibleLine line)
         : ControlAutomationPeer(pane), IInvokeProvider
     {
-        public AccessibleLine Line { get; set; } = line;
+        private AccessibleLine Line { get; set; } = line;
+        public void Update(AccessibleLine next)
+        {
+            var previous = Line;
+            Line = next;
+            if (previous.Text != next.Text)
+                RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty, previous.Text, next.Text);
+        }
         protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Text;
         protected override string GetClassNameCore() => "TerminalLine";
         protected override string GetNameCore() => Line.Text.Length == 0 ? "Blank line" : Line.Text;

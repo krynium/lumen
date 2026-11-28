@@ -95,9 +95,10 @@ public sealed class ProfileSet
     public IReadOnlyList<Profile> Profiles { get; }
     public Profile Default { get; }
 
-    public Profile? Find(Guid? id, string name)
+    public Profile? Find(Guid? id, string? name)
     {
         if (id is { } stable) return Profiles.FirstOrDefault(p => p.Id == stable);
+        if (string.IsNullOrWhiteSpace(name)) return null;
         var legacy = Profile.LegacyId(name);
         return Profiles.FirstOrDefault(p => p.Id == legacy) ?? Profiles.FirstOrDefault(p => Same(p.Name, name));
     }

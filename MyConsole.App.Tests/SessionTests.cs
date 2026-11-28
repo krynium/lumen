@@ -14,6 +14,53 @@ using MyConsole.Profiles;
 public class SessionTests
 {
     [Fact]
+    public async Task Find_bar_updates_a_wrapped_query_while_the_shell_keeps_writing()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        await ui.Dispatch(() =>
+        {
+            using var host = new SessionHost();
+            using var dir = new TemporaryConfig();
+            var profiles = Path.Combine(dir.Path, "profiles.json");
+            File.WriteAllText(profiles, ProfileFile.Serialize(new ProfileSet([Shell], Shell.Name)));
+            var window = new MainWindow(host, false, profiles) { Width = 420, Height = 300 };
+            try
+            {
+                window.Show();
+                var pane = window.GetVisualDescendants().OfType<PaneContainer>().Single().Active;
+                var suffix = new string('x', 92);
+                pane.SendText(OperatingSystem.IsWindows() ? "set suffix=" + suffix : "suffix=" + suffix, true);
+                var print = OperatingSystem.IsWindows() ? "echo wrapped-%suffix%" : "echo wrapped-$suffix";
+                pane.SendText(print, true);
+                MainWindow.Commands.Find.Run(window);
+                var box = window.FindControl<TextBox>("FindBox")!;
+                var count = window.FindControl<TextBlock>("FindCount")!;
+                void ExpectCount(string expected)
+                {
+                    var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                    while (count.Text != expected && elapsed.Elapsed < TimeSpan.FromSeconds(6))
+                    {
+                        using var tick = new CancellationTokenSource(25);
+                        Dispatcher.UIThread.MainLoop(tick.Token);
+                    }
+                    Assert.Equal(expected, count.Text);
+                }
+                box.Text = "wrapped-" + suffix;
+                ExpectCount("1 of 1");
+                pane.SendText(print, true);
+                ExpectCount("1 of 2");
+                window.Width = 730;
+                window.UpdateLayout();
+                ExpectCount("1 of 2");
+                box.Text = "[";
+                window.FindControl<Avalonia.Controls.Primitives.ToggleButton>("FindRegex")!.IsChecked = true;
+                ExpectCount("Regex error");
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Split_down_shortcut_and_palette_use_the_same_action()
     {
         var commands = MainWindow.Commands.All;
