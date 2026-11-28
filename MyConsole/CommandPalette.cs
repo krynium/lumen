@@ -13,7 +13,7 @@ using Avalonia.VisualTree;
 namespace MyConsole;
 
 /// <summary>One entry in the command palette: a title, a right-aligned hint (shortcut or category) and what it does.</summary>
-public sealed record PaletteItem(string Title, string Hint, Action Run);
+public sealed record PaletteItem(string Title, string Hint, Action Run, bool Enabled = true);
 
 /// <summary>A floating search box over a list of actions. Also doubles as a one-line prompt (<see cref="Ask"/>).</summary>
 public sealed class CommandPalette : Grid
@@ -61,6 +61,7 @@ public sealed class CommandPalette : Grid
     {
         var row = new DockPanel { Margin = new Thickness(4, 2) };
         if (item is null) return row;
+        row.Opacity = item.Enabled ? 1 : 0.5;
         var hint = new TextBlock { Text = item.Hint, MaxWidth = 152, Margin = new Thickness(8, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11.5, Foreground = new SolidColorBrush(Color.Parse("#808080")), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(hint, Dock.Right);
         row.Children.Add(hint);
@@ -117,6 +118,7 @@ public sealed class CommandPalette : Grid
 
     private void Run(PaletteItem item)
     {
+        if (!item.Enabled) return;
         Close();
         item.Run();
     }

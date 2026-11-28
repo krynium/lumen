@@ -14,6 +14,39 @@ using MyConsole.Profiles;
 public class SessionTests
 {
     [Fact]
+    public async Task Split_down_shortcut_and_palette_use_the_same_action()
+    {
+        var commands = MainWindow.Commands.All;
+        foreach (bool mac in new[] { true, false })
+        {
+            var shortcuts = commands.Select(c => c.Shortcut(mac)).Where(k => k.Length > 0).ToArray();
+            Assert.Equal(shortcuts.Length, shortcuts.Distinct().Count());
+        }
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        await ui.Dispatch(() =>
+        {
+            using var host = new SessionHost();
+            using var dir = new TemporaryConfig();
+            var profiles = Path.Combine(dir.Path, "profiles.json");
+            File.WriteAllText(profiles, ProfileFile.Serialize(new ProfileSet([Shell], Shell.Name)));
+            var window = new MainWindow(host, false, profiles);
+            try
+            {
+                window.Show();
+                var panes = window.GetVisualDescendants().OfType<PaneContainer>().Single();
+                var command = MainWindow.Commands.SplitDown;
+                Assert.Equal("Ctrl+Shift+E", command.Shortcut(false));
+                if (OperatingSystem.IsWindows())
+                    window.KeyPress(Key.E, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.E, null);
+                else command.Run(window);
+                Assert.False(Assert.IsType<SplitPane>(panes.Capture(false)).SideBySide);
+                Assert.Equal(2, panes.Terminals.Count);
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Closing_nested_panes_preserves_the_surviving_shell()
     {
         using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));

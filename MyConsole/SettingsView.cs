@@ -191,24 +191,11 @@ public sealed partial class SettingsView : UserControl
         }
 
         var page = PageStack();
-        page.Children.Add(Group("Tabs and panes",
-            ("New tab", "⌘T", "Ctrl+Shift+T"),
-            ("Choose profile", "⌘O", "Ctrl+Shift+O"),
-            ("Close pane or tab", "⌘W", "Ctrl+Shift+W"),
-            ("Reopen closed tab", "⌘⇧T", "Ctrl+Shift+Alt+T"),
-            ("Split right", "⌘D", "Ctrl+Shift+D"),
-            ("Split down", "⌘⇧D", "Ctrl+Shift+E"),
-            ("Zoom pane", "⌘⇧Enter", "Ctrl+Shift+Enter"),
-            ("Move between panes", "⌘⌥ + arrows", "Alt + arrows")));
-        page.Children.Add(Group("Terminal",
-            ("Find", "⌘F", "Ctrl+Shift+F"),
+        foreach (var group in MainWindow.Commands.All.Where(c => c.Windows is not null).GroupBy(c => c.Group))
+            page.Children.Add(Group(group.Key, group.Select(c => (c.Title, c.Shortcut(true), c.Shortcut(false))).ToArray()));
+        page.Children.Add(Group("Terminal input",
             ("Previous / next prompt", "⌘↑ / ⌘↓", "Ctrl+Shift+↑ / ↓"),
-            ("Clear screen and history", "⌘K", "Ctrl+Shift+K"),
-            ("Zoom text", "⌘ + / − / 0", "Ctrl + / − / 0"),
             ("Open link or file", "⌘ + click", "Ctrl + click")));
-        page.Children.Add(Group("Application",
-            ("Command palette", "⌘⇧P", "Ctrl+Shift+P"),
-            ("Settings", "⌘,", "Ctrl+,")));
         return Scroll(page);
     }
 

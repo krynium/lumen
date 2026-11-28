@@ -60,7 +60,7 @@ public partial class MainWindow : Window
     private readonly AppSettings _settings;
     private readonly DispatcherTimer _activityTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool _pulse;
-    private NativeMenuItem? _reopenItem, _nextTabItem, _prevTabItem;
+    private Action? _refreshMenuState;
     private NativeMenu? _profilesMenu;
     private readonly CommandPalette _palette = new();
     private string SnippetsFile => Library.SnippetsPath(_store.FilePath);
@@ -98,8 +98,8 @@ public partial class MainWindow : Window
 
         // Leave room for the macOS traffic-light buttons that sit over the title bar.
         TabBarContent.Margin = new Thickness(OperatingSystem.IsMacOS() ? 78 : 8, 0, 12, 0);
-        ProfilesButton.SetValue(ToolTip.TipProperty, $"Choose a profile ({ShortcutName("O", secondary: false)})");
-        NewTabButton.SetValue(ToolTip.TipProperty, $"New tab ({ShortcutName("T", secondary: false)})");
+        ProfilesButton.SetValue(ToolTip.TipProperty, $"{Commands.ChooseProfile.Title} ({Commands.ChooseProfile.Shortcut(OperatingSystem.IsMacOS())})");
+        NewTabButton.SetValue(ToolTip.TipProperty, $"{Commands.NewTab.Title} ({Commands.NewTab.Shortcut(OperatingSystem.IsMacOS())})");
 
         RestoreWindowState();
         Closing += (_, _) => { SaveWindowState(); SaveSession(); };
@@ -965,23 +965,8 @@ public partial class MainWindow : Window
     {
         CloseFind();
         CloseLauncher();
-        var items = new List<PaletteItem>
-        {
-            new("New Tab", ShortcutName("T", false), () => NewTab()),
-            new("Split Pane Right", ShortcutName("D", false), () => SplitActive(true)),
-            new("Split Pane Down", OperatingSystem.IsMacOS() ? ShortcutName("D", true) : ShortcutName("E", false), () => SplitActive(false)),
-            new("Close Pane or Tab", ShortcutName("W", false), CloseActive),
-            new("Reopen Closed Tab", ShortcutName("T", true), ReopenClosedTab),
-            new("Find…", ShortcutName("F", false), OpenFind),
-            new("Clear Screen and History", ShortcutName("K", false), () => ActiveTerminal?.ClearScreenAndHistory()),
-            new("Zoom In", ZoomName("+"), () => ActiveTerminal?.Zoom(1)),
-            new("Zoom Out", ZoomName("−"), () => ActiveTerminal?.Zoom(-1)),
-            new("Actual Size", ZoomName("0"), () => ActiveTerminal?.ResetZoom()),
-            new("Toggle Full Screen", "", ToggleFullScreen),
-            new("Settings", "", OpenSettings),
-            new("Reload Profiles", "", () => _store.ReloadNow()),
-            new("Toggle Frame Timing", "debug", ToggleFrameTiming),
-        };
+        var items = Commands.All.Where(c => c != Commands.Palette)
+            .Select(c => new PaletteItem(c.Title, c.Shortcut(OperatingSystem.IsMacOS()), () => c.Run(this), c.CanRun(this))).ToList();
         foreach (var session in _sessions.Detached)
         {
             var label = $"Attach Session: {session.Profile.Name} ({session.Id.ToString("N")[..8]})";
@@ -1045,10 +1030,8 @@ public partial class MainWindow : Window
     private void BuildAppMenu()
     {
         // App menu (the app name): Settings and reload. Quit and Hide are supplied by macOS/Avalonia.
-        var settings = new NativeMenuItem("Settings…") { Gesture = new KeyGesture(Key.OemComma, KeyModifiers.Meta) };
-        settings.Click += (_, _) => OpenSettings();
-        var reload = new NativeMenuItem("Reload Profiles");
-        reload.Click += (_, _) => _store.ReloadNow();
+        var settings = MenuCommand(Commands.Settings);
+        var reload = MenuCommand(Commands.Reload);
         var about = new NativeMenuItem($"About {AppInfo.Name}");
         about.Click += (_, _) => _ = new AboutDialog().ShowDialog(this);
         // Avalonia may already have installed its default menu ("About Avalonia"); reuse and empty it so the
@@ -1067,75 +1050,13 @@ public partial class MainWindow : Window
 
     private void BuildNativeMenus()
     {
-        // Shell menu.
-        var newTab = new NativeMenuItem("New Tab") { Gesture = new KeyGesture(Key.T, KeyModifiers.Meta) };
-        newTab.Click += (_, _) => NewTab();
-        var closeTab = new NativeMenuItem("Close Pane or Tab") { Gesture = new KeyGesture(Key.W, KeyModifiers.Meta) };
-        closeTab.Click += (_, _) => CloseActive();
-        _reopenItem = new NativeMenuItem("Reopen Closed Tab") { Gesture = new KeyGesture(Key.T, KeyModifiers.Meta | KeyModifiers.Shift) };
-        _reopenItem.Click += (_, _) => ReopenClosedTab();
-        _nextTabItem = new NativeMenuItem("Next Tab");
-        _nextTabItem.Click += (_, _) => SwitchBy(1);
-        _prevTabItem = new NativeMenuItem("Previous Tab");
-        _prevTabItem.Click += (_, _) => SwitchBy(-1);
-
-        var splitRight = new NativeMenuItem("Split Pane Right") { Gesture = new KeyGesture(Key.D, KeyModifiers.Meta) };
-        splitRight.Click += (_, _) => SplitActive(true);
-        var splitDown = new NativeMenuItem("Split Pane Down") { Gesture = new KeyGesture(Key.D, KeyModifiers.Meta | KeyModifiers.Shift) };
-        splitDown.Click += (_, _) => SplitActive(false);
-        var zoomPane = new NativeMenuItem("Zoom Pane") { Gesture = new KeyGesture(Key.Enter, KeyModifiers.Meta | KeyModifiers.Shift) };
-        zoomPane.Click += (_, _) => _active?.Panes?.ToggleZoom();
-        NativeMenuItem Focus(string name, Key key, int dx, int dy)
-        {
-            var item = new NativeMenuItem(name) { Gesture = new KeyGesture(key, KeyModifiers.Meta | KeyModifiers.Alt) };
-            item.Click += (_, _) => FocusPane(dx, dy);
-            return item;
-        }
-
-        var shell = new NativeMenu();
-        shell.Items.Add(newTab);
-        shell.Items.Add(splitRight);
-        shell.Items.Add(splitDown);
-        shell.Items.Add(zoomPane);
-        shell.Items.Add(Focus("Focus Pane Left", Key.Left, -1, 0));
-        shell.Items.Add(Focus("Focus Pane Right", Key.Right, 1, 0));
-        shell.Items.Add(Focus("Focus Pane Up", Key.Up, 0, -1));
-        shell.Items.Add(Focus("Focus Pane Down", Key.Down, 0, 1));
-        shell.Items.Add(new NativeMenuItemSeparator());
-        shell.Items.Add(closeTab);
-        shell.Items.Add(_reopenItem);
-        shell.Items.Add(new NativeMenuItemSeparator());
-        shell.Items.Add(_nextTabItem);
-        shell.Items.Add(_prevTabItem);
-
+        var shell = CommandMenu(Commands.NewTab, Commands.SplitRight, Commands.SplitDown, Commands.ZoomPane,
+            Commands.FocusLeft, Commands.FocusRight, Commands.FocusUp, Commands.FocusDown, null,
+            Commands.Close, Commands.Reopen, null, Commands.NextTab, Commands.PreviousTab);
+        var view = CommandMenu(Commands.Palette, null, Commands.Find, Commands.Clear, null,
+            Commands.ZoomIn, Commands.ZoomOut, Commands.ZoomReset, null, Commands.Fullscreen);
         _profilesMenu = new NativeMenu();
         RebuildProfilesMenu();
-
-        var zoomIn = new NativeMenuItem("Zoom In") { Gesture = new KeyGesture(Key.OemPlus, KeyModifiers.Meta) };
-        zoomIn.Click += (_, _) => _active?.Terminal?.Zoom(1);
-        var zoomOut = new NativeMenuItem("Zoom Out") { Gesture = new KeyGesture(Key.OemMinus, KeyModifiers.Meta) };
-        zoomOut.Click += (_, _) => _active?.Terminal?.Zoom(-1);
-        var zoomReset = new NativeMenuItem("Actual Size") { Gesture = new KeyGesture(Key.D0, KeyModifiers.Meta) };
-        zoomReset.Click += (_, _) => _active?.Terminal?.ResetZoom();
-        var find = new NativeMenuItem("Find…") { Gesture = new KeyGesture(Key.F, KeyModifiers.Meta) };
-        find.Click += (_, _) => OpenFind();
-        var clear = new NativeMenuItem("Clear Screen and History") { Gesture = new KeyGesture(Key.K, KeyModifiers.Meta) };
-        clear.Click += (_, _) => _active?.Terminal?.ClearScreenAndHistory();
-        var fullScreen = new NativeMenuItem("Toggle Full Screen") { Gesture = new KeyGesture(Key.F, KeyModifiers.Meta | KeyModifiers.Control) };
-        fullScreen.Click += (_, _) => ToggleFullScreen();
-        var palette = new NativeMenuItem("Command Palette…") { Gesture = new KeyGesture(Key.P, KeyModifiers.Meta | KeyModifiers.Shift) };
-        palette.Click += (_, _) => OpenPalette();
-        var view = new NativeMenu();
-        view.Items.Add(palette);
-        view.Items.Add(new NativeMenuItemSeparator());
-        view.Items.Add(find);
-        view.Items.Add(clear);
-        view.Items.Add(new NativeMenuItemSeparator());
-        view.Items.Add(zoomIn);
-        view.Items.Add(zoomOut);
-        view.Items.Add(zoomReset);
-        view.Items.Add(new NativeMenuItemSeparator());
-        view.Items.Add(fullScreen);
 
         var commands = new NativeMenu();
         foreach (var (title, run) in CommandActions())
@@ -1160,9 +1081,7 @@ public partial class MainWindow : Window
         if (_profilesMenu is null) return;
         _profilesMenu.Items.Clear();
 
-        var choose = new NativeMenuItem("Choose Profile…") { Gesture = new KeyGesture(Key.O, KeyModifiers.Meta) };
-        choose.Click += (_, _) => OpenLauncher();
-        _profilesMenu.Items.Add(choose);
+        _profilesMenu.Items.Add(MenuCommand(Commands.ChooseProfile));
         _profilesMenu.Items.Add(new NativeMenuItemSeparator());
 
         foreach (var profile in Profiles.Profiles)
@@ -1173,9 +1092,7 @@ public partial class MainWindow : Window
         }
 
         _profilesMenu.Items.Add(new NativeMenuItemSeparator());
-        var openSettings = new NativeMenuItem("Settings…");
-        openSettings.Click += (_, _) => OpenSettings();
-        _profilesMenu.Items.Add(openSettings);
+        _profilesMenu.Items.Add(MenuCommand(Commands.Settings, gesture: false));
         var open = new NativeMenuItem("Open profiles.json");
         open.Click += (_, _) => OpenProfilesFile();
         var reveal = new NativeMenuItem("Show in Finder");
@@ -1184,12 +1101,7 @@ public partial class MainWindow : Window
         _profilesMenu.Items.Add(reveal);
     }
 
-    private void UpdateMenuState()
-    {
-        if (_reopenItem is not null) _reopenItem.IsEnabled = _closedTabs.Count > 0;
-        if (_nextTabItem is not null) _nextTabItem.IsEnabled = _tabs.Count > 1;
-        if (_prevTabItem is not null) _prevTabItem.IsEnabled = _tabs.Count > 1;
-    }
+    private void UpdateMenuState() => _refreshMenuState?.Invoke();
 
     private void OpenProfilesFile() => RunOpen("-t", _store.FilePath);   // -t: the default text editor
 
@@ -1423,12 +1335,6 @@ public partial class MainWindow : Window
         Avalonia.Automation.AutomationProperties.SetHelpText(FindBox, terminal.FindError ?? "");
     }
 
-    private static string ZoomName(string key) => OperatingSystem.IsMacOS() ? "⌘" + key : "Ctrl+" + key;
-
-    private static string ShortcutName(string key, bool secondary) => OperatingSystem.IsMacOS()
-        ? $"⌘{(secondary ? "⇧" : "")}{(key == "P" ? "⇧" : "")}{key}"
-        : $"Ctrl+Shift+{(secondary ? "Alt+" : "")}{key}";
-
     private void OnShortcut(object? sender, KeyEventArgs e)
     {
         // Esc closes the settings panel, but only when the keyboard is inside it (terminal apps need their Esc).
@@ -1440,76 +1346,30 @@ public partial class MainWindow : Window
             return;
         }
 
-        var m = e.KeyModifiers;
-        var shift = m.HasFlag(KeyModifiers.Shift);
-
-        // Ctrl+Tab / Ctrl+Shift+Tab work everywhere.
-        if (e.Key == Key.Tab && m.HasFlag(KeyModifiers.Control))
-        {
-            SwitchBy(shift ? -1 : 1);
-            e.Handled = true;
-            return;
-        }
-
-        if (!OperatingSystem.IsMacOS() && m == KeyModifiers.Alt && !SettingsDock.IsKeyboardFocusWithin &&
-            !_palette.IsVisible && !ProfileLauncher.IsVisible && !FindBar.IsKeyboardFocusWithin &&
-            e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
-        {
-            FocusPane(e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0, e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0);
-            e.Handled = true;
-            return;
-        }
-        if (e.Key == Key.F11) { ToggleFullScreen(); e.Handled = true; return; }
-        if (!OperatingSystem.IsMacOS() && m == KeyModifiers.Control && _active?.Terminal is { } term)
-        {
-            switch (e.Key)
-            {
-                case Key.OemPlus or Key.Add: term.Zoom(1); e.Handled = true; return;
-                case Key.OemMinus or Key.Subtract: term.Zoom(-1); e.Handled = true; return;
-                case Key.D0 or Key.NumPad0: term.ResetZoom(); e.Handled = true; return;
-            }
-        }
-        if (!OperatingSystem.IsMacOS() && m == (KeyModifiers.Control | KeyModifiers.Shift) && _active?.Terminal is { } term2)
-        {
-            if (e.Key == Key.F) { OpenFind(); e.Handled = true; return; }
-            if (e.Key == Key.K) { term2.ClearScreenAndHistory(); e.Handled = true; return; }
-        }
-
-        // Ctrl+, opens settings on Windows/Linux (Cmd+, is the menu item on macOS).
-        if (!OperatingSystem.IsMacOS() && e.Key == Key.OemComma && m == KeyModifiers.Control)
-        {
-            OpenSettings();
-            e.Handled = true;
-            return;
-        }
-
-        // macOS: Cmd+key, with Shift as the "second" variant.
-        // Windows/Linux: Ctrl+Shift+key, with Alt as the "second" variant (plain Ctrl+T/W belong to the shell).
         var mac = OperatingSystem.IsMacOS();
-        var primary = mac ? m.HasFlag(KeyModifiers.Meta) : m.HasFlag(KeyModifiers.Control) && shift;
-        if (!primary) return;
-        var secondary = mac ? shift : m.HasFlag(KeyModifiers.Alt);
+        var mods = e.KeyModifiers;
+        var key = e.Key switch { Key.Add => Key.OemPlus, Key.Subtract => Key.OemMinus, Key.NumPad0 => Key.D0, _ => e.Key };
 
-        switch (e.Key)
+        // The native menu owns macOS key equivalents. Ctrl+Tab and F11 are additional cross-platform bindings.
+        WindowCommand? command = null;
+        if (!mac || key == Key.Tab || key == Key.F11)
+            command = Commands.All.FirstOrDefault(c => c.Windows?.Key == key && c.Windows.KeyModifiers == mods);
+        if (command is not null)
         {
-            // On macOS these four are menu-bar items (the menu owns the key equivalents).
-            case Key.T when !mac && secondary: ReopenClosedTab(); break;
-            case Key.T when !mac: NewTab(); break;
-            case Key.P when !mac: OpenPalette(); break;
-            case Key.O when !mac: OpenLauncher(); break;
-            case Key.W when !mac: CloseActive(); break;
-            case Key.Enter when !mac: _active?.Panes?.ToggleZoom(); break;
-            case Key.D when !mac: SplitActive(true); break;
-            case Key.E when !mac: SplitActive(false); break;
-            case Key.OemOpenBrackets when mac && shift: SwitchBy(-1); break;
-            case Key.OemCloseBrackets when mac && shift: SwitchBy(1); break;
-            case >= Key.D1 and <= Key.D9:
-                var n = e.Key - Key.D1;
-                if (secondary) { if (n < Profiles.Profiles.Count) NewTab(Profiles.Profiles[n]); }
-                else if (n < _tabs.Count) Activate(_tabs[n]);
-                break;
-            default: return;
+            if (mods == KeyModifiers.Alt && (SettingsDock.IsKeyboardFocusWithin || _palette.IsVisible ||
+                ProfileLauncher.IsVisible || FindBar.IsKeyboardFocusWithin)) return;
+            if (!command.CanRun(this)) return;
+            command.Run(this);
+            e.Handled = true;
+            return;
         }
+
+        var primary = mac ? KeyModifiers.Meta : KeyModifiers.Control | KeyModifiers.Shift;
+        var secondary = mac ? KeyModifiers.Shift : KeyModifiers.Alt;
+        if (key is < Key.D1 or > Key.D9 || mods != primary && mods != (primary | secondary)) return;
+        var n = key - Key.D1;
+        if (mods == primary) { if (n < _tabs.Count) Activate(_tabs[n]); }
+        else if (n < Profiles.Profiles.Count) NewTab(Profiles.Profiles[n]);
         e.Handled = true;
     }
 }
