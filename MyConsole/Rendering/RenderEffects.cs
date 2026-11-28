@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using MyConsole.Profiles;
 
 namespace MyConsole.Rendering;
@@ -27,12 +28,36 @@ public static class RenderEffects
         return (info, Math.Clamp(profile.EffectStrength ?? saved, 0, 1), values);
     }
 
-    public static (EffectInfo Info, double Strength)? Resolve(Profile profile) =>
-        Settings(profile, Catalog) is { Strength: > 0 } r ? (r.Info, r.Strength) : null;
+    internal static IReadOnlyList<EffectLayer> Layers(Profile profile, EffectCatalog catalog)
+    {
+        if (profile.EffectStack is { } stack) return stack;
+        return Settings(profile, catalog) is { } legacy
+            ? [new EffectLayer(legacy.Info.Id, Strength: legacy.Strength, Settings: profile.SettingsFor(legacy.Info.Id))] : [];
+    }
+
+    internal static double Strength(EffectLayer layer, EffectInfo info) =>
+        Math.Clamp(layer.Strength ?? info.DefaultStrength, 0, 1);
+
+    public static (EffectInfo Info, double Strength)? Resolve(Profile profile)
+    {
+        foreach (var layer in Layers(profile, Catalog))
+            if (layer.Enabled && Catalog.Find(layer.Effect) is { } info && Strength(layer, info) > 0)
+                return (info, Strength(layer, info));
+        return null;
+    }
 
     public static TimeSpan? Interval(IRenderEffect e) =>
         e is IAnimatedEffect a && a.FrameInterval > TimeSpan.Zero && a.FrameInterval < TimeSpan.FromHours(1) ? a.FrameInterval : null;
 
-    public static IReadOnlyList<IRenderEffect> For(Profile profile) =>
-        Settings(profile, Catalog) is { Strength: > 0 } r ? [r.Info.Create(r.Strength, r.Values)] : [];
+    public static IReadOnlyList<IRenderEffect> For(Profile profile)
+    {
+        var effects = new List<IRenderEffect>();
+        foreach (var layer in Layers(profile, Catalog))
+        {
+            if (!layer.Enabled || Catalog.Find(layer.Effect) is not { } info) continue;
+            var strength = Strength(layer, info);
+            if (strength > 0) effects.Add(info.Create(strength, new EffectValues(layer.Settings)));
+        }
+        return effects;
+    }
 }

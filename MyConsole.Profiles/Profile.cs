@@ -23,6 +23,7 @@ public sealed record Profile(
     bool BoldIntenseText = true,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>>? EffectSettings = null)
 {
+    public IReadOnlyList<EffectLayer>? EffectStack { get; init; }
     public Guid Id { get; init; } = Guid.NewGuid();
 
     // Files written before profile IDs use the same identity in every window, including after a restart.
@@ -54,6 +55,18 @@ public sealed record Profile(
     internal double? ConfiguredFontSize => double.IsNaN(_fontSize) ? null : _fontSize;
     public double FontSize { get => ConfiguredFontSize ?? DefaultFontSize; init => _fontSize = value; }
     public const double MinFontSize = 6, MaxFontSize = 72;
+}
+
+/// <summary>One independently configured instance in a profile's ordered effect stack.</summary>
+public sealed record EffectLayer(string Effect, bool Enabled = true, double? Strength = null,
+    IReadOnlyDictionary<string, JsonElement>? Settings = null)
+{
+    public EffectLayer WithSetting(string key, JsonElement value)
+    {
+        var fields = Settings is null ? new Dictionary<string, JsonElement>() : new(Settings);
+        fields[key] = value.Clone();
+        return this with { Settings = fields };
+    }
 }
 
 /// <summary>How a background image or video is drawn behind the terminal text.</summary>

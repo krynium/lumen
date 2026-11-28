@@ -25,12 +25,8 @@ public sealed partial class TerminalControl
 {
     // ---- layers ----
     // The control paints in stacked layers so animation never forces the text to be laid out again:
-    //   this control   : background color, picture/video, and effects that sit behind the text
-    //   _animation     : a composited backdrop that can advance independently of terminal output
-    //   _text          : cell colors, text, images, cursor, scrollbar and overlays (repaints only when content changes)
-    //   _above         : effects that sit above the text
-    // The text is turned into a PreparedFrame once per content change and shared by all three.
-
+    // Background media, ordered behind-text effects, terminal text, then ordered above-text effects.
+    // Each animated backdrop has its own compositor visual and frame interval.
     private sealed class DrawLayer : Control
     {
         private readonly Action<DrawingContext> _draw;
@@ -54,21 +50,21 @@ public sealed partial class TerminalControl
 
     private sealed record PreparedFrame(List<StyledRun> Runs, List<(Rect Rect, Color Color)> Fills, int Version, Size Size);
 
-    private readonly AnimatedBackdrop _animation = new();
+    private sealed record EffectVisual(IRenderEffect Effect, DrawLayer Drawing, AnimatedBackdrop? Animation);
+    private readonly List<EffectVisual> _effectVisuals = [];
     private readonly DrawLayer _text;
-    private readonly DrawLayer _above;
+    private ITextRecolor[] _recolors = [];
     private PreparedFrame? _prepared;
     private bool _frameDirty = true;
     private int _frameVersion;
-    private bool _backUsesText, _aboveUsesText, _backAnimated, _aboveAnimated;
 
     /// <summary>Content changed (output, selection, cursor, scroll...): repaint the text, and any effect layer that reads the text.</summary>
     internal void Repaint()
     {
         _frameDirty = true;
         _text.InvalidateVisual();
-        if (_backUsesText) InvalidateVisual();
-        if (_aboveUsesText) _above.InvalidateVisual();
+        foreach (var layer in _effectVisuals)
+            if (layer.Effect.DependsOnText && layer.Drawing.IsVisible) layer.Drawing.InvalidateVisual();
     }
 
     /// <summary>Everything changed (colors, font, size): repaint all layers.</summary>
@@ -76,7 +72,7 @@ public sealed partial class TerminalControl
     {
         _frameDirty = true;
         _text.InvalidateVisual();
-        _above.InvalidateVisual();
+        foreach (var layer in _effectVisuals) layer.Drawing.InvalidateVisual();
         InvalidateVisual();
     }
 
@@ -88,14 +84,27 @@ public sealed partial class TerminalControl
                 if (weak.TryGetTarget(out var t)) t.RepaintAll();
     }
 
-    private void ClassifyEffects()
+    private void RebuildEffectVisuals()
     {
-        bool Behind(IRenderEffect e) => e.Stage == RenderStage.BehindText;
-        _backUsesText = _effects.Any(e => Behind(e) && e.DependsOnText);
-        _aboveUsesText = _effects.Any(e => !Behind(e) && e.DependsOnText);
-        _backAnimated = _effects.Any(e => Behind(e) && RenderEffects.Interval(e) is not null);
-        _aboveAnimated = _effects.Any(e => !Behind(e) && RenderEffects.Interval(e) is not null);
-        _above.IsVisible = _effects.Any(e => !Behind(e));
+        foreach (var layer in _effectVisuals)
+        {
+            VisualChildren.Remove(layer.Drawing);
+            if (layer.Animation is not null) VisualChildren.Remove(layer.Animation);
+        }
+        _effectVisuals.Clear();
+        _recolors = _effects.OfType<ITextRecolor>().ToArray();
+        foreach (var effect in _effects)
+        {
+            var drawing = new DrawLayer(ctx =>
+            {
+                if (FrameForEffects(effect.DependsOnText) is { } frame) effect.Draw(ctx, frame);
+            });
+            var animation = effect is ICompositorBackdrop ? new AnimatedBackdrop() : null;
+            var index = effect.Stage == RenderStage.BehindText ? VisualChildren.IndexOf(_text) : VisualChildren.Count;
+            VisualChildren.Insert(index, drawing);
+            if (animation is not null) VisualChildren.Insert(index + 1, animation);
+            _effectVisuals.Add(new EffectVisual(effect, drawing, animation));
+        }
     }
 
     private int _backdropPending;
@@ -123,25 +132,6 @@ public sealed partial class TerminalControl
         var bounds = new Rect(Bounds.Size);
         ctx.FillRectangle(BrushFor(_defaultBg), bounds);       // also what makes the whole control hit-testable
         _layer.Draw(ctx, bounds);                               // picture / video sits between the background color and the text
-        RenderFrame? frame = null;
-        foreach (var fx in _effects)
-        {
-            if (fx.Stage != RenderStage.BehindText || fx == _animation.ComposedEffect) continue;
-            frame ??= FrameForEffects(_backUsesText);
-            if (frame is not null) fx.Draw(ctx, frame);
-        }
-    }
-
-    private void RenderAbove(DrawingContext ctx)
-    {
-        var t0 = FrameStats.Begin();
-        try { DrawAbove(ctx); } finally { FrameStats.End(t0); }
-    }
-
-    private void DrawAbove(DrawingContext ctx)
-    {
-        if (FrameForEffects(_aboveUsesText) is not { } frame) return;
-        foreach (var fx in _effects) if (fx.Stage == RenderStage.AboveText) fx.Draw(ctx, frame);
     }
 
     private RenderFrame? FrameForEffects(bool readsText)
@@ -182,8 +172,12 @@ public sealed partial class TerminalControl
         if (EnsureFrame() is not { } prepared) return;
         foreach (var (rect, color) in prepared.Fills) ctx.FillRectangle(BrushFor(color), rect);
         var frame = MakeFrame(prepared);
-        var recolor = _effects.OfType<ITextRecolor>().FirstOrDefault();
-        frame.DrawRuns(ctx, run => recolor?.Recolor(run, frame) ?? run.Fg, default);
+        frame.DrawRuns(ctx, run =>
+        {
+            var color = run.Fg;
+            foreach (var recolor in _recolors) color = recolor.Recolor(run with { Fg = color }, frame);
+            return color;
+        }, default);
 
         DrawImages(ctx, emu);
         DrawScrollbar(ctx, emu);

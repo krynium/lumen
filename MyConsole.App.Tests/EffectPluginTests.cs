@@ -118,6 +118,65 @@ public class EffectPluginTests
     }
 
     [Fact]
+    public async Task Stacked_effect_editors_keep_their_own_values_and_draw_in_order()
+    {
+        using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));
+        var temp = Directory.CreateTempSubdirectory("lumen-stack-");
+        try
+        {
+            await ui.Dispatch(() =>
+            {
+                var path = Path.Combine(temp.FullName, "profiles.json");
+                var profile = new Profile("stack", "sh", [], Effect: "rain", EffectStrength: 0.42);
+                using var store = new ProfileStore(path, () => new ProfileSet([profile], profile.Name));
+                var editor = new SettingsView(store, new AppSettings(), RenderEffects.Catalog);
+                var window = new Window { Width = 520, Height = 800, Content = editor };
+                try
+                {
+                    window.Show();
+                    var add = editor.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AddEffect");
+                    void Add(string name) => ((MenuFlyout)add.Flyout!).Items.OfType<MenuItem>().Single(i => Equals(i.Header, name))
+                        .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    Add("Soft glow");
+                    var enableGlow = editor.GetVisualDescendants().OfType<CheckBox>().Single(b => AutomationProperties.GetName(b) == "Enable Soft glow");
+                    enableGlow.IsChecked = false;
+                    Add("Rain");
+                    window.UpdateLayout();
+                    var winds = editor.GetVisualDescendants().OfType<NumericUpDown>().Where(b => AutomationProperties.GetName(b) == "Wind velocity").ToArray();
+                    Assert.Equal(2, winds.Length);
+                    winds[0].Value = -200;
+                    winds[1].Value = 300;
+                    var move = editor.GetVisualDescendants().OfType<Button>().Last(b => AutomationProperties.GetName(b) == "Move Rain up");
+                    move.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                finally { window.Close(); }
+                var saved = ProfileFile.Parse(File.ReadAllText(path)).Set!.Default;
+                var layers = saved.EffectStack!;
+                Assert.Equal(new[] { "rain", "rain", "glow" }, layers.Select(e => e.Effect));
+                Assert.Equal(0.42, layers[0].Strength);
+                Assert.Equal(-200, layers[0].Settings!["wind"].GetDouble());
+                Assert.Equal(300, layers[1].Settings!["wind"].GetDouble());
+                Assert.False(layers[2].Enabled);
+                var combo = saved with { EffectStack = [layers[0], layers[2] with { Enabled = true }, layers[1]] };
+                Assert.Collection(RenderEffects.For(combo), e => Assert.IsType<RainEffect>(e), e => Assert.IsType<GlowEffect>(e), e => Assert.IsType<RainEffect>(e));
+                var preview = TerminalControl.CreatePreview(combo);
+                var display = new Window { Width = 640, Height = 320, Content = preview };
+                try
+                {
+                    display.Show();
+                    using var frame = display.CaptureRenderedFrame();
+                    Assert.NotNull(frame);
+                    var rain = preview.GetVisualDescendants().OfType<AnimatedBackdrop>().ToArray();
+                    Assert.Equal(2, rain.Length);
+                    Assert.All(rain, anim => Assert.IsType<RainEffect>(anim.ComposedEffect));
+                }
+                finally { display.Close(); }
+            }, CancellationToken.None);
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Fact]
     public async Task Weather_properties_change_the_rendered_frame()
     {
         using var ui = HeadlessUnitTestSession.StartNew(typeof(HeadlessApp));

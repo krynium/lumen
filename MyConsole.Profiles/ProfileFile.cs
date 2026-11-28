@@ -51,6 +51,7 @@ public static partial class ProfileFile
         public string? Effect { get; set; }
         public double? EffectStrength { get; set; }
         public JsonElement? EffectSettings { get; set; }
+        public JsonElement? EffectStack { get; set; }
         public MediaDto? Image { get; set; }
         public MediaDto? Video { get; set; }
     }
@@ -113,7 +114,7 @@ public static partial class ProfileFile
                 string.IsNullOrWhiteSpace(d.Effect) ? null : d.Effect.Trim(),
                 d.EffectStrength is { } g ? Math.Clamp(g, 0, 1) : null,
                 d.BoldIntenseText ?? true,
-                ReadEffectSettings(d.EffectSettings, label, messages)) { Id = id });
+                ReadEffectSettings(d.EffectSettings, label, messages)) { Id = id, EffectStack = ReadLayers(d.EffectStack, label, messages) });
         }
 
         if (profiles.Count == 0)
@@ -127,6 +128,28 @@ public static partial class ProfileFile
             messages.Add($"defaultProfile \"{dto.DefaultProfile}\" does not exist; using \"{profiles[0].Name}\".");
 
         return new ParseResult(new ProfileSet(profiles, chosen?.Name ?? ""), messages);
+    }
+
+    private static IReadOnlyList<EffectLayer>? ReadLayers(JsonElement? element, string label, List<string> messages)
+    {
+        if (element is null) return null;
+        if (element.Value.ValueKind != JsonValueKind.Array)
+        {
+            messages.Add($"{label}: effectStack must be a list.");
+            return null;
+        }
+        var layers = new List<EffectLayer>();
+        foreach (var item in element.Value.EnumerateArray())
+        {
+            try
+            {
+                var layer = item.Deserialize<EffectLayer>(Options);
+                if (layer is not null && !string.IsNullOrWhiteSpace(layer.Effect)) { layers.Add(layer); continue; }
+            }
+            catch (JsonException) { }
+            messages.Add($"{label}: ignored an invalid effect layer.");
+        }
+        return layers;
     }
 
     private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>>? ReadEffectSettings(JsonElement? settings, string label, List<string> messages)
@@ -217,6 +240,7 @@ public static partial class ProfileFile
             Video = ToDto(p.Video),
             Theme = p.Theme,
             Effect = p.Effect,
+            EffectStack = p.EffectStack is null ? null : JsonSerializer.SerializeToElement(p.EffectStack, Options),
             EffectStrength = p.EffectStrength,
             EffectSettings = p.EffectSettings is null ? null : JsonSerializer.SerializeToElement(p.EffectSettings),
         }).ToList(),

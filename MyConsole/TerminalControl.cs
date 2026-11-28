@@ -168,14 +168,11 @@ public sealed partial class TerminalControl : Control
             Repaint();
         };
         _text = new DrawLayer(RenderText);
-        _above = new DrawLayer(RenderAbove);
-        VisualChildren.Add(_animation);
         VisualChildren.Add(_text);
-        VisualChildren.Add(_above);
         _effectTimer.Tick += (_, _) =>
         {
-            if (_backAnimated) InvalidateVisual();
-            if (_aboveAnimated) _above.InvalidateVisual();
+            foreach (var layer in _effectVisuals)
+                if (layer.Drawing.IsVisible && RenderEffects.Interval(layer.Effect) is not null) layer.Drawing.InvalidateVisual();
         };
         _layer.Invalidated += RequestBackdrop;
         ApplyProfile(profile);
@@ -222,7 +219,7 @@ public sealed partial class TerminalControl : Control
         MeasureCell();
         _layer.Apply(profile);
         _effects = RenderEffects.For(profile);
-        ClassifyEffects();
+        RebuildEffectVisuals();
         UpdateEffectTimer();
         InvalidateMeasure();
         InvalidateArrange();     // the grid size depends on the cell size, so recompute columns and rows
@@ -240,10 +237,15 @@ public sealed partial class TerminalControl : Control
     private void UpdateEffectTimer()
     {
         var inactive = VisualRoot is Window { IsActive: false };
-        var backdrop = _effects.OfType<ICompositorBackdrop>().FirstOrDefault(e => RenderEffects.Interval(e) is not null);
-        _animation.Configure(backdrop, _defaultFg, _shown && !IsClosed, inactive);
-        var interval = _effects.Where(effect => effect != _animation.ComposedEffect)
-            .Select(RenderEffects.Interval).OfType<TimeSpan>().DefaultIfEmpty(TimeSpan.Zero).Min();
+        foreach (var layer in _effectVisuals)
+        {
+            if (layer.Animation is null) continue;
+            var backdrop = RenderEffects.Interval(layer.Effect) is null ? null : (ICompositorBackdrop)layer.Effect;
+            layer.Animation.Configure(backdrop, _defaultFg, _shown && !IsClosed, inactive);
+            layer.Drawing.IsVisible = layer.Animation.ComposedEffect is null;
+        }
+        var interval = _effectVisuals.Where(layer => layer.Drawing.IsVisible)
+            .Select(layer => RenderEffects.Interval(layer.Effect)).OfType<TimeSpan>().DefaultIfEmpty(TimeSpan.Zero).Min();
         _effectTimer.Stop();
         if (interval == TimeSpan.Zero || !_shown || VisualRoot is null) return;
         _effectTimer.Interval = inactive ? interval * 3 : interval;   // a window you are not looking at animates slowly
@@ -329,7 +331,7 @@ public sealed partial class TerminalControl : Control
         _blinkTimer.Stop();
         _effectTimer.Stop();
         _syncRepaintTimer?.Stop();
-        _animation.Configure(null, _defaultFg, false, false);
+        foreach (var layer in _effectVisuals) layer.Animation?.Configure(null, _defaultFg, false, false);
         _rowCache = [];
         _textCache.Clear();
         _layer.Dispose();
@@ -338,7 +340,13 @@ public sealed partial class TerminalControl : Control
     protected override Size ArrangeOverride(Size finalSize)
     {
         var size = base.ArrangeOverride(finalSize);
-        foreach (var layer in new Control[] { _animation, _text, _above }) { layer.Measure(finalSize); layer.Arrange(new Rect(finalSize)); }
+        void ArrangeLayer(Control layer) { layer.Measure(finalSize); layer.Arrange(new Rect(finalSize)); }
+        ArrangeLayer(_text);
+        foreach (var layer in _effectVisuals)
+        {
+            ArrangeLayer(layer.Drawing);
+            if (layer.Animation is not null) ArrangeLayer(layer.Animation);
+        }
         _frameDirty = true;
         if (_startError is not null) { _startError.Measure(finalSize); _startError.Arrange(new Rect(finalSize)); }
         if (_preview is not null) return size;

@@ -228,7 +228,7 @@ public sealed partial class SettingsView
         {
             Background = Brush("#222224"), BorderBrush = Brush("#484649"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8), ClipToBounds = true,
-            Child = new StackPanel { Children = { _effect, _effectEditor } }
+            Child = new StackPanel { Children = { _effect, _effectEditor, _stackEditors, LayerActions() } }
         };
     }
 

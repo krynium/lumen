@@ -263,6 +263,16 @@ public sealed partial class SettingsView : UserControl
         try
         {
             var revision = ++_editorRevision;
+            _stackEditors.Children.Clear();
+            _effect.IsVisible = profile.EffectStack is null;
+            _themeEffects.IsVisible = profile.EffectStack is not null;
+            if (profile.EffectStack is { } layers)
+            {
+                _effectEditor.Child = null;
+                _effectEditor.IsVisible = false;
+                for (int i = 0; i < layers.Count; i++) _stackEditors.Children.Add(BuildLayerEditor(layers[i], i, layers.Count, revision));
+                return;
+            }
             var count = 2 + _catalog.All.Count;
             if (_effect.Items.Count > count) _effect.Items.RemoveAt(count);
             if (profile.Effect is null) _effect.SelectedIndex = 0;
@@ -290,11 +300,7 @@ public sealed partial class SettingsView : UserControl
                 var bounded = JsonSerializer.SerializeToElement(Math.Clamp(value, 0, 1));
                 Edit(p => p.WithEffectSetting(id, RenderEffects.StrengthKey, bounded) with { EffectStrength = null });
             }
-            Control Strength() => EffectSlider("Strength", 0, 100, 1, current.Strength * 100, "%", v => SetStrength(v / 100));
-            Control Field(EffectProperty property) => EffectField(property, current.Values, Save);
-            var context = new EffectEditorContext(current.Values, current.Info.Properties, current.Strength, SetStrength, Strength, Field, Save);
-            try { _effectEditor.Child = current.Info.CreateEditor(context); }
-            catch (Exception e) { _effectEditor.Child = Description($"Could not open the editor for {current.Info.Name}. {e.GetBaseException().Message}"); }
+            _effectEditor.Child = PluginEditor(current.Info, current.Values, current.Strength, SetStrength, Save);
         }
         finally { _loading = wasLoading; }
     }

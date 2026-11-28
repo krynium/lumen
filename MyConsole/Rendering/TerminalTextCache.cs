@@ -49,10 +49,10 @@ internal sealed class TerminalTextCache
 
         var decorations = key.Decorations switch
         {
-            CellAttrs.Underline => TextDecorations.Underline,
-            CellAttrs.Strikethrough => TextDecorations.Strikethrough,
+            CellAttrs.Underline => _underline,
+            CellAttrs.Strikethrough => _strikethrough,
             CellAttrs.None => null,
-            _ => BothDecorations,
+            _ => _bothDecorations,
         };
         var shaped = new ShapedText(LayoutText(text, face, brush, decorations));
         if (_entries.Count == Capacity)
@@ -75,7 +75,10 @@ internal sealed class TerminalTextCache
             textStyleOverrides: [new Avalonia.Utilities.ValueSpan<TextRunProperties>(0, text.Length, properties)]);
     }
 
-    private static readonly TextDecorationCollection BothDecorations = [.. TextDecorations.Underline, .. TextDecorations.Strikethrough];
+    private readonly TextDecorationCollection _underline = [new() { Location = TextDecorationLocation.Underline }];
+    private readonly TextDecorationCollection _strikethrough = [new() { Location = TextDecorationLocation.Strikethrough }];
+    private readonly TextDecorationCollection _bothDecorations;
+    public TerminalTextCache() => _bothDecorations = [.. _underline, .. _strikethrough];
 
     // The per-cell drawing path intentionally shapes each character in isolation. Batch those same
     // glyphs with fixed advances when their typeface and baseline agree. Fallback fonts, complex
