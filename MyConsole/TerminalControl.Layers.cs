@@ -61,6 +61,7 @@ public sealed partial class TerminalControl
     /// <summary>Content changed (output, selection, cursor, scroll...): repaint the text, and any effect layer that reads the text.</summary>
     internal void Repaint()
     {
+        _accessibility?.SelectionChanged();
         _frameDirty = true;
         _text.InvalidateVisual();
         foreach (var layer in _effectVisuals)

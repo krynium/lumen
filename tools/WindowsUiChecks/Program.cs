@@ -17,6 +17,8 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--accessibility"]) { AccessibilityChecks.Run(); return; }
+        if (args is ["--uia-client", var handle, var phase]) { AccessibilityChecks.Read(nint.Parse(handle), phase); return; }
         if (args is ["--echo"]) { LatencyBenchmark.Echo(); return; }
         if (args is [var mode, var report] && mode is "--latency" or "--window-latency")
         { LatencyBenchmark.Run(report, mode == "--window-latency"); return; }

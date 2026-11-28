@@ -43,6 +43,15 @@ public sealed partial class ScreenBuffer
         return rows;
     }
 
+    public string ReadCursorLine()
+    {
+        bool Wraps(int line) => _wraps.TryGetValue(line < _scrollback.Count ? _scrollback[line] : _grid[line - _scrollback.Count], out _);
+        int first = _scrollback.Count + CursorRow, last = first;
+        while (first > 0 && Wraps(first - 1)) first--;
+        while (last + 1 < _scrollback.Count + Rows && Wraps(last)) last++;
+        return ReadText(first, last);
+    }
+
     public string ReadText(int first, int last, int firstCol = 0, int lastCol = int.MaxValue)
     {
         var text = new StringBuilder();

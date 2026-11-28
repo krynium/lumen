@@ -59,6 +59,7 @@ public sealed partial class TerminalControl
         _viewOffset = 0;
         _selStart = _selEnd = null;
         ClearFind();
+        _accessibility?.Changed();
         session.Send([0x0C]);                       // Ctrl+L
         Repaint();
     }

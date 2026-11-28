@@ -13,6 +13,7 @@ jobs:
           dotnet-version: 11.0.x
       - run: dotnet test MyConsole.slnx -c Release --nologo
       - run: dotnet run --project tools/WindowsUiChecks -c Release -- dist/windows-ui-checks
+      - run: dotnet run --project tools/WindowsUiChecks -c Release --no-build -- --accessibility
       - uses: actions/upload-artifact@v4
         if: always()
         with:

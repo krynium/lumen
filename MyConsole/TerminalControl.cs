@@ -106,7 +106,7 @@ public sealed partial class TerminalControl : Control
         Dispatcher.UIThread.Post(() =>
         {
             System.Threading.Interlocked.Exchange(ref _outputPending, 0);
-            if (!IsClosed) OutputReceived?.Invoke();
+            if (!IsClosed) { _accessibility?.Changed(); OutputReceived?.Invoke(); }
         }, DispatcherPriority.Background);
     }
 
@@ -207,6 +207,7 @@ public sealed partial class TerminalControl : Control
     public void ApplyProfile(Profile profile)
     {
         _profile = profile;
+        _accessibility?.Changed();
         var theme = Themes.Find(profile.Theme);
         _ansi = theme?.AnsiColors;
         _defaultFg = Color.TryParse(profile.Foreground, out var fg) ? fg : theme is null ? TerminalPalette.DefaultForeground : Color.Parse(theme.Foreground);
@@ -376,6 +377,7 @@ public sealed partial class TerminalControl : Control
                     if (_dragAnchor.HasValue) _dragAnchor = (Math.Min(last, points[3].Line), points[3].Col);
                 }
             }
+            _accessibility?.Changed();
             GridResized?.Invoke();
             Repaint();
         }
